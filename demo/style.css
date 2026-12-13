@@ -26,8 +26,15 @@ button[aria-pressed="true"] { background: var(--accent); border-color: var(--acc
   .tfs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .tfs button { min-width: 0; padding: 6px 0; }
 }
-.layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; padding: 0 16px 16px; max-width: 1400px; margin: 0 auto; }
-@media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; grid-template-areas: "tfs ." "chart panel"; column-gap: 16px; padding: 0 16px 16px; max-width: 1400px; margin: 0 auto; }
+/* The chart and the side panel start at the same height; timeframes sit above the chart only. */
+.layout > .tfs { grid-area: tfs; }
+.layout > .chart-wrap { grid-area: chart; }
+.layout > .panel { grid-area: panel; }
+@media (max-width: 900px) {
+  .layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "tfs" "chart" "panel"; row-gap: 0; }
+  .layout > .panel { margin-top: 16px; }
+}
 .chart { height: min(68vh, 620px); min-height: 320px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--panel); }
 .under { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 .status { margin-inline-end: auto; display: inline-flex; align-items: center; gap: 8px; font-size: 14px; }
