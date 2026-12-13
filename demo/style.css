@@ -1,5 +1,9 @@
-:root { color-scheme: light dark; --bg: #f4f5f7; --panel: #fff; --ink: #1d2430; --muted: #5f6878; --line: #e3e6eb; --accent: #2f5bff; --ok: #12a37f; --warn: #b06d00; --bad: #e0433a; }
-@media (prefers-color-scheme: dark) { :root { --bg: #0a0e14; --panel: #0f141c; --ink: #d9dee8; --muted: #8f99ab; --line: #1f2735; --accent: #7c9bff; --ok: #2bd19f; --warn: #ffb84d; --bad: #ff5d55; } }
+/* Theme: data-theme="light" | "dark" | "auto" (follows the system) on <html>. */
+:root { color-scheme: light; --bg: #f4f5f7; --panel: #fff; --ink: #1d2430; --muted: #5f6878; --line: #e3e6eb; --accent: #2f5bff; --ok: #12a37f; --warn: #b06d00; --bad: #e0433a; }
+:root[data-theme="dark"] { color-scheme: dark; --bg: #0a0e14; --panel: #0f141c; --ink: #d9dee8; --muted: #8f99ab; --line: #1f2735; --accent: #7c9bff; --ok: #2bd19f; --warn: #ffb84d; --bad: #ff5d55; }
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="auto"] { color-scheme: dark; --bg: #0a0e14; --panel: #0f141c; --ink: #d9dee8; --muted: #8f99ab; --line: #1f2735; --accent: #7c9bff; --ok: #2bd19f; --warn: #ffb84d; --bad: #ff5d55; }
+}
 * { box-sizing: border-box; min-width: 0; }
 html, body { margin: 0; }
 body { background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", "Noto Sans", "Noto Sans Arabic", sans-serif; }

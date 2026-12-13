@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" dir="ltr">
+<html lang="en" dir="ltr" data-theme="auto">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -17,7 +17,11 @@
       <select id="symbol"></select>
     </label>
     <div class="tfs" id="tfs" role="group" data-i18n-label="timeframe" aria-label="Timeframe"></div>
-    <label><span data-i18n="language">Language</span>
+    <label><span data-i18n="theme">Theme</span>
+      <select id="theme"></select>
+    </label>
+    <!-- Always in English: easy to find again after switching to an unfamiliar language. -->
+    <label><span lang="en" dir="ltr">Language</span>
       <select id="lang"></select>
     </label>
   </div>

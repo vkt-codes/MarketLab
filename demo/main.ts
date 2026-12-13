@@ -23,15 +23,46 @@ const labels = (x: Dict): Labels => ({
   pathNone: x.c_pathNone, anchor: x.c_anchor, empty: x.c_empty,
 });
 
+// Theme: auto (system), light or dark; remembered in this browser.
+type ThemeMode = 'auto' | 'light' | 'dark';
 const dark = matchMedia('(prefers-color-scheme: dark)');
+let themeMode: ThemeMode = (() => {
+  try {
+    const v = localStorage.getItem('ml-theme');
+    if (v === 'light' || v === 'dark' || v === 'auto') return v;
+  } catch {
+    // Storage unavailable: follow the system.
+  }
+  return 'auto';
+})();
+const effectiveTheme = () => (themeMode === 'auto' ? (dark.matches ? 'dark' : 'light') : themeMode);
+document.documentElement.dataset.theme = themeMode;
+
 const chart = createChart($('chart'), {
-  theme: dark.matches ? 'dark' : 'light',
+  theme: effectiveTheme(),
   locale: lang,
   dir: DIR[lang],
   labels: labels(d),
   ariaLabel: 'Price chart',
 });
-dark.addEventListener('change', () => chart.setOptions({ theme: dark.matches ? 'dark' : 'light' }));
+dark.addEventListener('change', () => chart.setOptions({ theme: effectiveTheme() }));
+const themeSel = $<HTMLSelectElement>('theme');
+themeSel.addEventListener('change', () => {
+  themeMode = themeSel.value as ThemeMode;
+  document.documentElement.dataset.theme = themeMode;
+  try {
+    localStorage.setItem('ml-theme', themeMode);
+  } catch {
+    // Not critical: the choice just will not be remembered.
+  }
+  chart.setOptions({ theme: effectiveTheme() });
+});
+function renderThemeOptions() {
+  themeSel.innerHTML = (['auto', 'light', 'dark'] as const)
+    .map((m) => `<option value="${m}">${d[m === 'auto' ? 'themeAuto' : m === 'light' ? 'themeLight' : 'themeDark']}</option>`)
+    .join('');
+  themeSel.value = themeMode;
+}
 
 let status: FeedStatus = 'connecting';
 let sources: SourcesResponse = [];
@@ -117,6 +148,7 @@ function applyLang() {
   renderCounters();
   renderPct();
   renderSources();
+  renderThemeOptions();
 }
 
 function renderStatus() {
