@@ -52,7 +52,6 @@ test('demo survives duplicates and a disconnect, and switches to Arabic RTL', as
     await page.keyboard.up('Alt');
   }
   await expect(page.locator('#pct')).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('#pct')).toHaveText('Back to prices');
   await page.click('#pct');
   await expect(page.locator('#pct')).toHaveAttribute('aria-pressed', 'false');
 
@@ -66,7 +65,7 @@ test('demo survives duplicates and a disconnect, and switches to Arabic RTL', as
   await expect(page.locator('#settings label span[lang="en"]')).toHaveText('Language');
   await page.click('#settings-close');
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
-  await expect(page.locator('#stress h2')).toHaveText('اختبار الأعطال');
+  await expect(page.locator('#stress summary')).toHaveText('اختبار الأعطال');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(errors).toEqual([]);
 });

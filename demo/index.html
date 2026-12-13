@@ -17,6 +17,12 @@
         document.documentElement.dataset.theme = m;
         document.querySelector('meta[name="color-scheme"]').setAttribute('content', 'only ' + m);
       }
+      // Language direction too, so an Arabic page does not flash left-to-right.
+      var l = localStorage.getItem('ml-lang');
+      if (l === 'en' || l === 'ru' || l === 'ar') {
+        document.documentElement.lang = l;
+        document.documentElement.dir = l === 'ar' ? 'rtl' : 'ltr';
+      }
     } catch (e) {}
   })();
 </script>
@@ -63,7 +69,7 @@
   <section class="chart-wrap">
     <div id="chart" class="chart"></div>
     <div class="under">
-      <span class="status" id="status" data-state="connecting"></span>
+      <span class="status" id="status" data-state="connecting" role="status" aria-live="polite"></span>
       <!-- One group: if a button does not fit, both move to the next line together. -->
       <div class="btns">
         <button type="button" id="pct" data-i18n="percent">% from a bar</button>
@@ -75,7 +81,7 @@
   </section>
   <aside class="panel">
     <details class="stress" id="stress">
-    <summary><h2 data-i18n="stress">Stress the feed</h2></summary>
+    <summary class="h2" data-i18n="stress">Stress the feed</summary>
     <p class="hint" data-i18n="stressHint"></p>
     <div class="toggles">
       <label class="sw"><input type="checkbox" id="duplicates"><span data-i18n="duplicates"></span></label>

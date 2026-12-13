@@ -54,7 +54,7 @@ const chart = createChart($('chart'), {
   locale: lang,
   dir: DIR[lang],
   labels: labels(d),
-  ariaLabel: 'Price chart',
+  ariaLabel: d.chartLabel,
 });
 dark.addEventListener('change', () => chart.setOptions({ theme: effectiveTheme() }));
 // Settings dialog (language, theme).
@@ -129,7 +129,10 @@ const feed = new FeedClient(chart, 'sim', 'NOVA', (s) => {
 const esc = (v: string) => v.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const sourceSel = $<HTMLSelectElement>('source');
 const symbolSel = $<HTMLSelectElement>('symbol');
+// Until the server answers (or if it cannot), the simulation is what runs.
+const FALLBACK: SourcesResponse = [{ id: 'sim', available: true, reason: null, symbols: ['NOVA', 'ORBT', 'KITE'], actions: ['halt', 'correction'] }];
 function renderSources() {
+  if (sources.length === 0) sources = FALLBACK;
   sourceSel.innerHTML = sources
     .map((s) => `<option value="${s.id}" ${s.available ? '' : 'disabled'}>${esc(s.id === 'live' ? d.srcLive : d.srcSim)}${s.available ? '' : ` (${esc(d.unavailable)})`}</option>`)
     .join('');
@@ -139,19 +142,33 @@ function renderSources() {
   symbolSel.innerHTML = (cur?.symbols ?? []).map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
   if (cur?.symbols.includes(keep)) symbolSel.value = keep;
   const live = sources.find((s) => s.id === 'live');
-  $('srcnote').textContent = live && !live.available ? `${d.liveOff}: ${live.reason ?? ''}` : '';
+  $('srcnote').textContent = live && !live.available ? `${d.liveOff}: ${reasonText(live.reason)}` : '';
   for (const b of document.querySelectorAll<HTMLButtonElement>('[data-sim-only]')) b.disabled = source !== 'sim';
 }
+/** Server reasons are English codes of a sort: show them in the interface language. */
+function reasonText(r: string | null): string {
+  if (!r) return d.reasonUnknown;
+  if (r.includes('not set')) return d.reasonNoKey;
+  if (r.includes('rejected')) return d.reasonBadKey;
+  if (r.includes('unreachable')) return d.reasonUnreachable;
+  return d.reasonUnknown;
+}
+const switchSymbol = () => {
+  hoverT = null; // the last hovered bar belongs to the previous symbol
+  renderPct();
+  void feed.setSymbol(source, symbolSel.value);
+};
 sourceSel.addEventListener('change', () => {
   source = sourceSel.value as SourceId;
   renderSources();
-  void feed.setSymbol(source, symbolSel.value);
+  switchSymbol();
 });
-symbolSel.addEventListener('change', () => void feed.setSymbol(source, symbolSel.value));
+symbolSel.addEventListener('change', switchSymbol);
 async function loadSources() {
   try {
-    const body: unknown = await (await fetch('/api/sources')).json();
-    if (!Value.Check(SourcesResponseSchema, body)) return;
+    const res = await fetch('/api/sources');
+    const body: unknown = res.ok ? await res.json() : null;
+    if (!Value.Check(SourcesResponseSchema, body)) throw new Error('bad /api/sources');
     sources = body;
     // Prefer real data when the server has it.
     const live = sources.find((s) => s.id === 'live' && s.available);
@@ -159,8 +176,10 @@ async function loadSources() {
     renderSources();
     await feed.setSymbol(source, symbolSel.value);
   } catch {
+    // Server not ready or a bad answer: run the simulation, the feed keeps retrying.
+    sources = [];
     renderSources();
-    await feed.start();
+    await feed.setSymbol('sim', symbolSel.value || 'NOVA');
   }
 }
 
@@ -171,6 +190,8 @@ tfBox.addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest('button');
   if (!b?.dataset.tf) return;
   chart.setTimeframe(b.dataset.tf as Timeframe);
+  hoverT = null;
+  renderPct();
   for (const x of tfBox.querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
 });
 
@@ -196,7 +217,7 @@ function applyLang() {
   for (const el of document.querySelectorAll<HTMLElement>('[data-i18n]')) el.textContent = d[el.dataset.i18n as keyof Dict];
   for (const el of document.querySelectorAll<HTMLElement>('[data-i18n-label]')) el.setAttribute('aria-label', d[el.dataset.i18nLabel as keyof Dict]);
   document.title = d.title;
-  chart.setOptions({ locale: lang, dir: DIR[lang], labels: labels(d) });
+  chart.setOptions({ locale: lang, dir: DIR[lang], labels: labels(d), ariaLabel: d.chartLabel });
   renderStatus();
   renderCounters();
   renderPct();
@@ -215,7 +236,11 @@ function renderStatus() {
 let anchor: number | null = null;
 let hoverT: number | null = null;
 chart.on('crosshair', (c) => {
-  if (c?.bar) hoverT = c.bar.t;
+  // Kept after the pointer leaves the chart: the user moves from the bar to this button.
+  if (c?.bar) {
+    hoverT = c.bar.t;
+    renderPct();
+  }
 });
 chart.on('anchor', (t) => {
   anchor = t;
@@ -226,9 +251,13 @@ $('pct').addEventListener('click', () => {
   else if (hoverT !== null) chart.setPercentAnchor(hoverT);
 });
 function renderPct() {
-  const b = $('pct');
-  b.textContent = anchor === null ? d.percent : d.percentOff;
+  const b = $<HTMLButtonElement>('pct');
+  // A toggle: fixed label, state in aria-pressed (and its pressed style).
+  b.textContent = d.percent;
   b.setAttribute('aria-pressed', String(anchor !== null));
+  // Nothing to anchor to until a bar was pointed at (hover or long-press).
+  b.disabled = anchor === null && hoverT === null;
+  b.title = b.disabled ? d.percentNeedsBar : '';
 }
 $('now').addEventListener('click', () => chart.scrollToRealtime());
 
@@ -261,9 +290,19 @@ function renderCounters() {
     ['gapsInView', chart.gapsInView().length, false],
   ];
   const nf = new Intl.NumberFormat(lang);
-  $('counters').innerHTML = rows
-    .map(([k, v, hot]) => `<dt>${d[k]}</dt><dd class="${hot ? 'hot' : ''}">${nf.format(v)}</dd>`)
-    .join('');
+  const box = $('counters');
+  // Build the rows once per language; afterwards only changed numbers are touched, so a
+  // screen reader's position is not reset every half second.
+  if (box.dataset.lang !== lang) {
+    box.innerHTML = rows.map(([k]) => `<dt>${d[k]}</dt><dd data-k="${k}"></dd>`).join('');
+    box.dataset.lang = lang;
+  }
+  for (const [k, v, hot] of rows) {
+    const dd = box.querySelector<HTMLElement>(`dd[data-k="${k}"]`)!;
+    const text = nf.format(v);
+    if (dd.textContent !== text) dd.textContent = text;
+    dd.classList.toggle('hot', hot);
+  }
 }
 setInterval(renderCounters, 500);
 

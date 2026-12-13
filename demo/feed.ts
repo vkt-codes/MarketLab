@@ -49,11 +49,20 @@ export class FeedClient {
     );
   }
 
-  async start(): Promise<void> {
+  async start(attempt = 0): Promise<void> {
     const gen = ++this.generation;
-    this.onStatus('connecting');
+    this.onStatus(attempt === 0 ? 'connecting' : 'reconnecting');
     const h = await this.history({ limit: 1500 });
-    if (!h || gen !== this.generation) return;
+    if (gen !== this.generation) return;
+    if (!h) {
+      // The server is not answering yet (deploy, network): say so and try again.
+      if (attempt >= 3) this.onStatus('offline');
+      const delay = Math.min(15_000, 1000 * 2 ** attempt);
+      this.retryTimer = setTimeout(() => {
+        if (gen === this.generation && !this.stopped) void this.start(attempt + 1);
+      }, delay);
+      return;
+    }
     this.chart.setHistory(h.bars.map(toBar), { lastSeq: h.lastSeq });
     this.lastTradeT = h.bars.length ? h.bars[h.bars.length - 1].t : 0;
     this.connect(gen);
@@ -63,6 +72,9 @@ export class FeedClient {
     this.source = source;
     this.symbol = symbol;
     this.closeSocket();
+    this.retry = 0;
+    // Never show the previous symbol's bars under the new name while loading.
+    this.chart.setHistory([], { lastSeq: 0 });
     await this.start();
   }
 
