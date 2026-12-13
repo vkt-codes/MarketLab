@@ -97,6 +97,15 @@ describe('Series: live update rules', () => {
     expect(s.length).toBe(6);
   });
 
+  it('a volume-only change is a silent fill, not a correction', () => {
+    const s = new Series({ interval: MINUTE });
+    s.setHistory([{ ...bar(0), v: 0 }]);
+    expect(s.mergeBars([bar(0)])).toBe(1);
+    expect(s.at(0)?.v).toBe(10);
+    expect(s.stats.revised).toBe(0);
+    expect(s.lastRevised).toEqual([]);
+  });
+
   it('sanitizes history: drops broken bars, sorts, aligns, de-duplicates', () => {
     const s = new Series({ interval: MINUTE });
     s.setHistory([bar(2), { ...bar(1), h: 0 }, { ...bar(0), t: T0 + 5 }, bar(2, 7)]);

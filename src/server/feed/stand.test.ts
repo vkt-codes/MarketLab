@@ -13,7 +13,7 @@ afterEach(async () => {
 });
 
 async function start(tickMs = 20) {
-  app = await buildStand({ tickMs });
+  app = await buildStand({ tickMs, live: { apiKey: undefined } });
   const url = await app.listen({ host: '127.0.0.1', port: 0 });
   return { http: url, ws: url.replace('http', 'ws') + '/ws' };
 }
@@ -42,7 +42,7 @@ const until = async (cond: () => boolean, ms = 3000) => {
 describe('demo stand', () => {
   it('serves history with a gap, decimal strings and lastSeq', async () => {
     const { http } = await start();
-    const res = await fetch(`${http}/api/history?symbol=NOVA&limit=2000`);
+    const res = await fetch(`${http}/api/history?source=sim&symbol=NOVA&limit=2000`);
     const body: unknown = await res.json();
     expect(Value.Check(HistoryResponseSchema, body)).toBe(true);
     const h = body as { bars: { t: number; o: string }[]; more: boolean };
@@ -50,7 +50,7 @@ describe('demo stand', () => {
     expect(h.more).toBe(true);
     expect(typeof h.bars[0].o).toBe('string');
     const from = Date.now() - 6 * 3_600_000;
-    const recent = await (await fetch(`${http}/api/history?symbol=NOVA&from=${from}&limit=2000`)).json() as { bars: { t: number }[] };
+    const recent = await (await fetch(`${http}/api/history?source=sim&symbol=NOVA&from=${from}&limit=2000`)).json() as { bars: { t: number }[] };
     // The generator puts one 12-minute trading halt about 5 hours ago.
     const gaps = recent.bars.filter((b, i) => i > 0 && b.t - recent.bars[i - 1].t > 60_000);
     expect(gaps).toHaveLength(1);
@@ -59,16 +59,18 @@ describe('demo stand', () => {
 
   it('rejects bad queries with 400 instead of guessing', async () => {
     const { http } = await start();
-    expect((await fetch(`${http}/api/history?symbol=XXX`)).status).toBe(400);
-    expect((await fetch(`${http}/api/history?symbol=NOVA&limit=1.5`)).status).toBe(400);
-    expect((await fetch(`${http}/api/history?symbol=NOVA&extra=1`)).status).toBe(400);
+    expect((await fetch(`${http}/api/history?source=sim&symbol=XXX`)).status).toBe(404);
+    expect((await fetch(`${http}/api/history?source=sim&symbol=bad!`)).status).toBe(400);
+    expect((await fetch(`${http}/api/history?source=live&symbol=BTC/USD`)).status).toBe(409);
+    expect((await fetch(`${http}/api/history?source=sim&symbol=NOVA&limit=1.5`)).status).toBe(400);
+    expect((await fetch(`${http}/api/history?source=sim&symbol=NOVA&extra=1`)).status).toBe(400);
   });
 
   it('streams trades with increasing seq after subscribe', async () => {
     const { ws: url } = await start();
     const c = connect(url);
     await c.open;
-    c.ws.send(JSON.stringify({ type: 'subscribe', symbol: 'ORBT' }));
+    c.ws.send(JSON.stringify({ type: 'subscribe', source: 'sim', symbol: 'ORBT' }));
     await until(() => c.msgs.filter((m) => m.type === 'trade').length >= 5);
     const seqs = c.msgs.flatMap((m) => (m.type === 'trade' ? [m.seq] : []));
     expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
@@ -81,7 +83,7 @@ describe('demo stand', () => {
     await fetch(`${http}/api/chaos`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ duplicates: true, reorder: false, drop: false }) });
     const c = connect(url);
     await c.open;
-    c.ws.send(JSON.stringify({ type: 'subscribe', symbol: 'KITE' }));
+    c.ws.send(JSON.stringify({ type: 'subscribe', source: 'sim', symbol: 'KITE' }));
     await until(() => {
       const seqs = c.msgs.flatMap((m) => (m.type === 'trade' ? [m.seq] : []));
       return new Set(seqs).size < seqs.length;
@@ -93,7 +95,7 @@ describe('demo stand', () => {
     const { ws: url } = await start(10_000);
     const c = connect(url);
     await c.open;
-    c.ws.send(JSON.stringify({ type: 'subscribe', symbol: 'NOPE', requestId: 'r1' }));
+    c.ws.send(JSON.stringify({ type: 'subscribe', source: 'sim', symbol: 'no', requestId: 'r1' }));
     c.ws.send(JSON.stringify({ type: 'hello' }));
     await until(() => c.msgs.length >= 2);
     expect(c.msgs[0]).toEqual({ type: 'error', code: 'invalid_message', message: 'message does not match the schema', requestId: 'r1' });

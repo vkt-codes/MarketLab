@@ -3,7 +3,7 @@
 // repaired by an idempotent history backfill (mergeBars), so the chart never needs a reload.
 import { Value } from 'typebox/value';
 import type { Bar, Chart } from '../packages/chart/src/index.ts';
-import { HistoryResponseSchema, ServerMsgSchema, type BarDto, type SymbolName } from '../src/shared/feed.ts';
+import { HistoryResponseSchema, ServerMsgSchema, type BarDto, type SourceId, type SymbolName } from '../src/shared/feed.ts';
 
 export type FeedStatus = 'connecting' | 'live' | 'reconnecting' | 'offline';
 
@@ -25,10 +25,12 @@ export class FeedClient {
   reconnects = 0;
   private readonly chart: Chart;
   private symbol: SymbolName;
+  private source: SourceId;
   private readonly onStatus: (s: FeedStatus) => void;
 
-  constructor(chart: Chart, symbol: SymbolName, onStatus: (s: FeedStatus) => void) {
+  constructor(chart: Chart, source: SourceId, symbol: SymbolName, onStatus: (s: FeedStatus) => void) {
     this.chart = chart;
+    this.source = source;
     this.symbol = symbol;
     this.onStatus = onStatus;
     this.off.push(
@@ -53,14 +55,15 @@ export class FeedClient {
     this.connect(gen);
   }
 
-  async setSymbol(symbol: SymbolName): Promise<void> {
+  async setSymbol(source: SourceId, symbol: SymbolName): Promise<void> {
+    this.source = source;
     this.symbol = symbol;
     this.closeSocket();
     await this.start();
   }
 
   private async history(q: { from?: number; before?: number; limit: number }) {
-    const params = new URLSearchParams({ symbol: this.symbol, limit: String(q.limit) });
+    const params = new URLSearchParams({ source: this.source, symbol: this.symbol, limit: String(q.limit) });
     if (q.from !== undefined) params.set('from', String(q.from));
     if (q.before !== undefined) params.set('before', String(q.before));
     try {
@@ -102,7 +105,7 @@ export class FeedClient {
     let opened = false;
     ws.onopen = () => {
       opened = true;
-      ws.send(JSON.stringify({ type: 'subscribe', symbol: this.symbol }));
+      ws.send(JSON.stringify({ type: 'subscribe', source: this.source, symbol: this.symbol }));
     };
     ws.onmessage = (e: MessageEvent<string>) => {
       let m: unknown;
@@ -126,7 +129,7 @@ export class FeedClient {
           break;
         }
         case 'trade':
-          if (m.symbol !== this.symbol) return;
+          if (m.source !== this.source || m.symbol !== this.symbol) return;
           this.lastTradeT = Math.max(this.lastTradeT, m.t);
           this.chart.pushTrades([{ seq: m.seq, t: m.t, p: Number(m.p), q: Number(m.q) }]);
           break;
@@ -134,7 +137,8 @@ export class FeedClient {
           this.chart.heartbeat();
           break;
         case 'correction':
-          if (m.symbol === this.symbol) this.chart.mergeBars(m.bars.map(toBar), { lastSeq: m.lastSeq });
+          // A correction fixes bars only; it does not claim every earlier trade arrived.
+          if (m.source === this.source && m.symbol === this.symbol) this.chart.mergeBars(m.bars.map(toBar));
           break;
         case 'error':
           this.invalidMessages++;

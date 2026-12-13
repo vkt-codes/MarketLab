@@ -1,6 +1,9 @@
 // Synthetic market for the demo stand: a seeded random walk per symbol.
 // History is pre-generated as 1-minute bars; live trades arrive about once a second.
-import { SYMBOLS, type BarDto, type SymbolName } from '../../shared/feed.ts';
+import { SIM_SYMBOLS, type BarDto, type SourceId } from '../../shared/feed.ts';
+import type { FeedSource, HistorySlice, SourceCorrection, SourceTrade } from './source.ts';
+
+type SymbolName = string;
 
 export const MINUTE = 60_000;
 const HISTORY_MINUTES = 2 * 24 * 60;
@@ -125,11 +128,17 @@ export class Market {
 
   constructor(now = Date.now()) {
     const start = Math.floor(now / MINUTE) * MINUTE - HISTORY_MINUTES * MINUTE;
-    SYMBOLS.forEach((s, i) => this.symbols.set(s, new SymbolMarket(s, i + 1, start, now)));
+    SIM_SYMBOLS.forEach((s, i) => this.symbols.set(s, new SymbolMarket(s, i + 1, start, now)));
   }
 
   private get(symbol: SymbolName): SymbolMarket {
-    return this.symbols.get(symbol)!;
+    const m = this.symbols.get(symbol);
+    if (!m) throw new RangeError('unknown symbol');
+    return m;
+  }
+
+  has(symbol: SymbolName): boolean {
+    return this.symbols.has(symbol);
   }
 
   /** One tick of the market clock: at most one trade per symbol. */
@@ -166,5 +175,70 @@ export class Market {
     const m = this.get(symbol);
     const b = m.correct();
     return b ? { bars: [toDto(b)], lastSeq: m.seq } : null;
+  }
+}
+
+/** Simulation source: the synthetic market on its own clock, plus sim-only faults. */
+export class SimSource implements FeedSource {
+  readonly id: SourceId = 'sim';
+  readonly symbols: readonly string[] = SIM_SYMBOLS;
+  private readonly market: Market;
+  private readonly tickMs: number;
+  private readonly now: () => number;
+  private timer: ReturnType<typeof setInterval> | undefined;
+  private tradeFns: ((t: SourceTrade) => void)[] = [];
+  private corrFns: ((c: SourceCorrection) => void)[] = [];
+
+  constructor(o: { tickMs?: number; now?: () => number } = {}) {
+    this.now = o.now ?? Date.now;
+    this.market = new Market(this.now());
+    this.tickMs = o.tickMs ?? 1000;
+  }
+
+  unavailableReason(): string | null {
+    return null;
+  }
+
+  alive(): boolean {
+    return true;
+  }
+
+  onTrade(fn: (t: SourceTrade) => void): void {
+    this.tradeFns.push(fn);
+  }
+
+  onCorrection(fn: (c: SourceCorrection) => void): void {
+    this.corrFns.push(fn);
+  }
+
+  seq(symbol: string): number {
+    return this.market.has(symbol) ? this.market.seq(symbol) : 0;
+  }
+
+  history(symbol: string, q: { from?: number; before?: number; limit: number }): Promise<HistorySlice> {
+    return Promise.resolve(this.market.history(symbol, q));
+  }
+
+  start(): void {
+    this.timer = setInterval(() => {
+      for (const tr of this.market.tick(this.now())) for (const fn of this.tradeFns) fn(tr);
+    }, this.tickMs);
+  }
+
+  stop(): void {
+    clearInterval(this.timer);
+  }
+
+  /** Sim-only fault: trading stops, so bars are genuinely missing. */
+  halt(ms: number): void {
+    this.market.halt(ms, this.now());
+  }
+
+  /** Sim-only fault: the "exchange" corrects a recent bar of every symbol. */
+  correct(): void {
+    for (const s of this.symbols) {
+      const fix = this.market.correction(s);
+      if (fix) for (const fn of this.corrFns) fn({ symbol: s, ...fix });
+    }
   }
 }

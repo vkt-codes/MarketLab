@@ -4,9 +4,33 @@
 import { Type, type Static } from 'typebox';
 import { DecimalString, SafeInteger, UnsignedDecimalString } from './schema.ts';
 
-export const SYMBOLS = ['NOVA', 'ORBT', 'KITE'] as const;
-export const SymbolSchema = Type.Union([Type.Literal('NOVA'), Type.Literal('ORBT'), Type.Literal('KITE')]);
-export type SymbolName = (typeof SYMBOLS)[number];
+/** Simulation symbols (synthetic market). Live symbols come from the server config. */
+export const SIM_SYMBOLS = ['NOVA', 'ORBT', 'KITE'] as const;
+
+/** Ticker like NOVA or a pair like BTC/USD. The server checks it belongs to the source. */
+export const SymbolSchema = Type.String({ pattern: '^[A-Z0-9.]{1,12}(/[A-Z0-9]{1,12})?$', maxLength: 25 });
+export type SymbolName = string;
+
+export const SOURCES = ['live', 'sim'] as const;
+export const SourceSchema = Type.Union([Type.Literal('live'), Type.Literal('sim')]);
+export type SourceId = (typeof SOURCES)[number];
+
+export const SourcesResponseSchema = Type.Array(
+  Type.Object(
+    {
+      id: SourceSchema,
+      available: Type.Boolean(),
+      /** Why the source is unavailable (e.g. no API key), for the UI. */
+      reason: Type.Union([Type.String({ maxLength: 200 }), Type.Null()]),
+      symbols: Type.Array(SymbolSchema, { maxItems: 20 }),
+      /** Faults that only make sense for this source. */
+      actions: Type.Array(Type.String({ maxLength: 20 }), { maxItems: 10 }),
+    },
+    { additionalProperties: false },
+  ),
+  { maxItems: 2 },
+);
+export type SourcesResponse = Static<typeof SourcesResponseSchema>;
 
 /** Epoch milliseconds. */
 const Millis = () => SafeInteger({ minimum: 0 });
@@ -22,6 +46,7 @@ export const HISTORY_MAX = 2000;
 
 export const HistoryQuerySchema = Type.Object(
   {
+    source: SourceSchema,
     symbol: SymbolSchema,
     /** Bars with t >= from (backfill after reconnect or lost messages). */
     from: Type.Optional(Millis()),
@@ -35,6 +60,7 @@ export type HistoryQuery = Static<typeof HistoryQuerySchema>;
 
 export const HistoryResponseSchema = Type.Object(
   {
+    source: SourceSchema,
     symbol: SymbolSchema,
     bars: Type.Array(BarDtoSchema, { maxItems: HISTORY_MAX }),
     /** Every trade with seq <= lastSeq is already included in these bars. */
@@ -47,7 +73,7 @@ export const HistoryResponseSchema = Type.Object(
 export type HistoryResponse = Static<typeof HistoryResponseSchema>;
 
 export const TradeMsgSchema = Type.Object(
-  { type: Type.Literal('trade'), symbol: SymbolSchema, seq: Seq(), t: Millis(), p: DecimalString(), q: UnsignedDecimalString() },
+  { type: Type.Literal('trade'), source: SourceSchema, symbol: SymbolSchema, seq: Seq(), t: Millis(), p: DecimalString(), q: UnsignedDecimalString() },
   { additionalProperties: false },
 );
 export const HeartbeatMsgSchema = Type.Object(
@@ -56,11 +82,11 @@ export const HeartbeatMsgSchema = Type.Object(
 );
 /** The server corrected bars (e.g. a bad print was removed). */
 export const CorrectionMsgSchema = Type.Object(
-  { type: Type.Literal('correction'), symbol: SymbolSchema, bars: Type.Array(BarDtoSchema, { maxItems: 100 }), lastSeq: Seq() },
+  { type: Type.Literal('correction'), source: SourceSchema, symbol: SymbolSchema, bars: Type.Array(BarDtoSchema, { maxItems: 600 }), lastSeq: Seq() },
   { additionalProperties: false },
 );
 export const SubscribedMsgSchema = Type.Object(
-  { type: Type.Literal('subscribed'), symbol: SymbolSchema, seq: Seq() },
+  { type: Type.Literal('subscribed'), source: SourceSchema, symbol: SymbolSchema, seq: Seq() },
   { additionalProperties: false },
 );
 export const WsErrorMsgSchema = Type.Object(
@@ -79,6 +105,7 @@ export type ServerMsg = Static<typeof ServerMsgSchema>;
 export const ClientMsgSchema = Type.Object(
   {
     type: Type.Literal('subscribe'),
+    source: SourceSchema,
     symbol: SymbolSchema,
     requestId: Type.Optional(Type.String({ maxLength: 64 })),
   },

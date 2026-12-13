@@ -1,5 +1,6 @@
 import { createChart, type Labels, type Timeframe } from '../packages/chart/src/index.ts';
-import { SYMBOLS, type ChaosAction, type ChaosState, type SymbolName } from '../src/shared/feed.ts';
+import { SourcesResponseSchema, type ChaosAction, type ChaosState, type SourceId, type SourcesResponse } from '../src/shared/feed.ts';
+import { Value } from 'typebox/value';
 import { FeedClient, type FeedStatus } from './feed.ts';
 import { DICTS, DIR, type Dict, type Lang } from './i18n.ts';
 
@@ -33,15 +34,51 @@ const chart = createChart($('chart'), {
 dark.addEventListener('change', () => chart.setOptions({ theme: dark.matches ? 'dark' : 'light' }));
 
 let status: FeedStatus = 'connecting';
-const feed = new FeedClient(chart, 'NOVA', (s) => {
+let sources: SourcesResponse = [];
+let source: SourceId = 'sim';
+const feed = new FeedClient(chart, 'sim', 'NOVA', (s) => {
   status = s;
   renderStatus();
 });
 
-// Symbol and timeframe controls.
+// Source and symbol controls. Symbols come from the server; values are escaped.
+const esc = (v: string) => v.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const sourceSel = $<HTMLSelectElement>('source');
 const symbolSel = $<HTMLSelectElement>('symbol');
-symbolSel.innerHTML = SYMBOLS.map((s) => `<option value="${s}">${s}</option>`).join('');
-symbolSel.addEventListener('change', () => void feed.setSymbol(symbolSel.value as SymbolName));
+function renderSources() {
+  sourceSel.innerHTML = sources
+    .map((s) => `<option value="${s.id}" ${s.available ? '' : 'disabled'}>${esc(s.id === 'live' ? d.srcLive : d.srcSim)}${s.available ? '' : ` (${esc(d.unavailable)})`}</option>`)
+    .join('');
+  sourceSel.value = source;
+  const cur = sources.find((s) => s.id === source);
+  const keep = symbolSel.value;
+  symbolSel.innerHTML = (cur?.symbols ?? []).map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
+  if (cur?.symbols.includes(keep)) symbolSel.value = keep;
+  const live = sources.find((s) => s.id === 'live');
+  $('srcnote').textContent = live && !live.available ? `${d.liveOff}: ${live.reason ?? ''}` : '';
+  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-sim-only]')) b.disabled = source !== 'sim';
+}
+sourceSel.addEventListener('change', () => {
+  source = sourceSel.value as SourceId;
+  renderSources();
+  void feed.setSymbol(source, symbolSel.value);
+});
+symbolSel.addEventListener('change', () => void feed.setSymbol(source, symbolSel.value));
+async function loadSources() {
+  try {
+    const body: unknown = await (await fetch('/api/sources')).json();
+    if (!Value.Check(SourcesResponseSchema, body)) return;
+    sources = body;
+    // Prefer real data when the server has it.
+    const live = sources.find((s) => s.id === 'live' && s.available);
+    if (live && live.symbols.length) source = 'live';
+    renderSources();
+    await feed.setSymbol(source, symbolSel.value);
+  } catch {
+    renderSources();
+    await feed.start();
+  }
+}
 
 const tfs: Timeframe[] = ['1m', '5m', '15m', '1h'];
 const tfBox = $('tfs');
@@ -79,6 +116,7 @@ function applyLang() {
   renderStatus();
   renderCounters();
   renderPct();
+  renderSources();
 }
 
 function renderStatus() {
@@ -148,4 +186,4 @@ function renderCounters() {
 setInterval(renderCounters, 500);
 
 applyLang();
-void feed.start();
+void loadSources();

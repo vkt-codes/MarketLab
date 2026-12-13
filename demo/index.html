@@ -10,6 +10,9 @@
 <header class="top">
   <h1 data-i18n="title">MarketLab Chart</h1>
   <div class="controls">
+    <label><span data-i18n="source">Data</span>
+      <select id="source"></select>
+    </label>
     <label><span data-i18n="symbol">Symbol</span>
       <select id="symbol"></select>
     </label>
@@ -28,6 +31,7 @@
       <button type="button" id="now" data-i18n="live_edge">Go to now</button>
     </div>
     <p class="hint" data-i18n="percentHint"></p>
+    <p class="hint" id="srcnote"></p>
   </section>
   <aside class="panel">
     <h2 data-i18n="stress">Stress the feed</h2>
@@ -40,8 +44,8 @@
     <div class="actions">
       <button type="button" data-action="disconnect" data-i18n="disconnect"></button>
       <button type="button" data-action="silence" data-i18n="silence"></button>
-      <button type="button" data-action="halt" data-i18n="halt"></button>
-      <button type="button" data-action="correction" data-i18n="correction"></button>
+      <button type="button" data-action="halt" data-sim-only data-i18n="halt"></button>
+      <button type="button" data-action="correction" data-sim-only data-i18n="correction"></button>
     </div>
     <h2 data-i18n="counters">What the chart handled</h2>
     <dl class="counters" id="counters"></dl>

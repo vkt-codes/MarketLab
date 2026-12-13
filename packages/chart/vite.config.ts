@@ -3,6 +3,8 @@ import { defineConfig } from 'vite';
 // Two builds of the same source: ESM for bundlers/TypeScript, IIFE for a plain <script> tag
 // (global `MarketLabChart`), e.g. inside a WebView or a CMS page.
 export default defineConfig({
+  // Keep Vite's cache out of the package: a node_modules folder here confuses Vitest.
+  cacheDir: '../../node_modules/.vite-chart',
   build: {
     outDir: 'dist',
     emptyOutDir: true,

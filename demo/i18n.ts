@@ -3,6 +3,11 @@
 export const en = {
   title: 'MarketLab Chart',
   symbol: 'Symbol',
+  source: 'Data',
+  srcLive: 'Live (Twelve Data)',
+  srcSim: 'Simulation',
+  unavailable: 'unavailable',
+  liveOff: 'Live data is off',
   timeframe: 'Timeframe',
   language: 'Language',
   stress: 'Stress the feed',

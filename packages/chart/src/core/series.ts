@@ -35,7 +35,8 @@ export interface Tick {
  *   the order trades arrived in.
  * - A trade before the history start, or before bars dropped by the memory limit, is `stale` (ignored, counted).
  * - A jump in `seq` is remembered as a seq gap until the missing trades arrive or history fills it.
- * - History merges are authoritative: a merged bar replaces the stored one (counted as `revised` if different).
+ * - History merges are authoritative: a merged bar replaces the stored one. A price change counts as
+ *   `revised` (shown to the user); a volume-only change is a silent fill.
  */
 export class Series {
   readonly interval: number;
@@ -173,12 +174,16 @@ export class Series {
       const cur = this.bars[i];
       if (cur && cur.t === b.t) {
         if (sameBar(cur, b)) continue;
+        // A price change is a correction (highlighted); a volume-only change is a silent fill.
+        const priceChanged = cur.o !== b.o || cur.h !== b.h || cur.l !== b.l || cur.c !== b.c;
         this.bars[i] = b;
         this.firstT[i] = b.t;
         this.lastT[i] = b.t;
-        this.revisedAt.set(b.t, now);
-        this.stats.revised++;
-        this.lastRevised.push(b.t);
+        if (priceChanged) {
+          this.revisedAt.set(b.t, now);
+          this.stats.revised++;
+          this.lastRevised.push(b.t);
+        }
       } else {
         this.bars.splice(i, 0, b);
         this.firstT.splice(i, 0, b.t);
