@@ -117,6 +117,16 @@ Alt+click a bar, or use the button, to rescale the axis to percent change from t
 - **Why.** On a public link, a global fault switch would let one visitor break the demo for everyone, judges included.
 - **Limits.** Max 200 browser connections (close code 1013 above that), and one fault action per second per connection.
 
+## Proving "no memory leaks"
+
+### D16. Bounds, not hopes: structural soak tests plus GC-backed browser checks
+
+- **Core.** A day of trades (86,400 at one per second) runs through the platform-free model with duplicates, timeframe switches and frames. The test asserts that every internal structure stays within its bound: bars at the cap, ticks, seen sequence numbers, the change log. Result: about 1.2 s for the whole day, worst single step about 0.5 ms.
+- **Browser.** Measured through the DevTools protocol, with forced garbage collection before each reading:
+  - **200 create → load (2000 bars) → destroy cycles.** Heap went from 1.6 to 1.7 MB, DOM nodes stayed at 30 and event listeners at 14.
+  - **12 s of a live stream at 20× the brief's rate, with hover and zoom.** Heap went from 2.8 to 2.9 MB; frames p50/p95/p99 were 16.7/16.8/16.8 ms (steady 60 Hz).
+- **The test was checked against real leaks.** With the interval left running in `destroy()`, it fails loudly: heap 4.3 → 56.8 MB, nodes 60 → 660, listeners 24 → 224. A test that cannot fail proves nothing.
+
 ## Packaging and deployment
 
 ### D15. One container: Nginx and the stand together
@@ -147,3 +157,4 @@ Alt+click a bar, or use the button, to rescale the axis to percent change from t
 10. **A `; true` at the end of a Dockerfile `RUN`** would also have swallowed a failed `npm ci`. We caught it in review before the first build and split the commands.
 11. **Alt+click has no phone equivalent.** The mobile e2e run failed on the percent anchor, which was correct: there is no Alt on a phone. The touch path is a long-press (crosshair), then the "% from a bar" button. It now has its own e2e test with real touch pointer events.
 12. **A false "bar corrected" on the public deployment.** After a reconnect, the backfill can carry the still-forming bar slightly ahead of the client, because a trade is still in flight. The core counted that catch-up as a price correction. Now, in a backfill, only closed bars can be corrections. Found by driving the deployed demo and reading its counters.
+13. **Our first leak mutation was not a leak.** We removed the listener cleanup from `destroy()` and expected the leak test to fail; it passed. The listeners hang on the chart's root element, and `destroy()` detaches it, so the garbage collector frees both. What really keeps a destroyed chart alive is anything reachable from the window: timers, animation frames, observers. Mutating the interval proved the test catches that.
