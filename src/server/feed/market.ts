@@ -6,7 +6,8 @@ import type { FeedSource, HistorySlice, SourceCorrection, SourceTrade } from './
 type SymbolName = string;
 
 export const MINUTE = 60_000;
-const HISTORY_MINUTES = 2 * 24 * 60;
+/** 7 days of 1-minute history: enough for about 7 daily and 40 four-hour candles. */
+export const HISTORY_MINUTES = 7 * 24 * 60;
 
 export interface LiveTrade {
   symbol: SymbolName;

@@ -17,6 +17,8 @@ export interface TwelveDataOptions {
   now?: () => number;
   /** Re-fetch official bars this often to correct live-built ones (ms). */
   reconcileMs?: number;
+  /** How much 1-minute history to load at start (ms). Default 7 days. */
+  historyMs?: number;
   heartbeatMs?: number;
 }
 
@@ -71,6 +73,7 @@ export class TwelveDataSource implements FeedSource {
   private readonly now: () => number;
   private readonly reconcileMs: number;
   private readonly heartbeatMs: number;
+  private readonly historyMs: number;
   private readonly books = new Map<string, BarBook>();
   private readonly seqs = new Map<string, number>();
   private tradeFns: ((t: SourceTrade) => void)[] = [];
@@ -96,6 +99,7 @@ export class TwelveDataSource implements FeedSource {
     this.now = o.now ?? Date.now;
     this.reconcileMs = o.reconcileMs ?? 5 * MINUTE;
     this.heartbeatMs = o.heartbeatMs ?? 10_000;
+    this.historyMs = o.historyMs ?? 7 * 24 * 60 * MINUTE;
     for (const s of this.symbols) {
       this.books.set(s, new BarBook());
       this.seqs.set(s, 0);
@@ -132,10 +136,7 @@ export class TwelveDataSource implements FeedSource {
   async start(): Promise<void> {
     if (!this.key) return;
     // History first (one REST call per symbol), then the single live connection.
-    for (const s of this.symbols) {
-      const bars = await this.fetchBars(s, 5000);
-      if (bars) this.books.get(s)!.merge(bars);
-    }
+    for (const s of this.symbols) await this.loadHistory(s);
     if (this.stopped || this.reason) return;
     this.connect();
     this.reconcileTimer = setInterval(() => void this.reconcile(), this.reconcileMs);
@@ -150,8 +151,27 @@ export class TwelveDataSource implements FeedSource {
     this.ws = null;
   }
 
-  private async fetchBars(symbol: string, size: number): Promise<NumBar[] | null> {
+  /**
+   * Load `historyMs` of 1-minute bars, newest page first, 5000 bars per request (the API
+   * maximum), paging back with end_date. 7 days = 3 requests per symbol.
+   */
+  private async loadHistory(symbol: string): Promise<void> {
+    const book = this.books.get(symbol)!;
+    const since = this.now() - this.historyMs;
+    let end: number | undefined;
+    for (let page = 0; page < 10 && !this.stopped; page++) {
+      const bars = await this.fetchBars(symbol, 5000, end);
+      if (!bars || bars.length === 0) return;
+      book.merge(bars.filter((b) => b.t >= since));
+      const first = bars[0].t;
+      if (first <= since || bars.length < 5000) return;
+      end = first - MINUTE;
+    }
+  }
+
+  private async fetchBars(symbol: string, size: number, endT?: number): Promise<NumBar[] | null> {
     const params = new URLSearchParams({ symbol, interval: '1min', outputsize: String(size), timezone: 'UTC', order: 'asc', format: 'JSON' });
+    if (endT !== undefined) params.set('end_date', new Date(endT).toISOString().slice(0, 19).replace('T', ' '));
     try {
       const res = await this.fetchImpl(`${this.restBase}/time_series?${params}`, {
         headers: { Authorization: `apikey ${this.key}` },

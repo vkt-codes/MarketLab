@@ -5,7 +5,7 @@ import { parseUtc, restToBars } from './live.ts';
 import { buildStand } from './stand.ts';
 
 /** A fake Twelve Data: REST via an injected fetch, WebSocket via a local server. */
-async function fakeTwelveData(opts: { restStatus?: 'ok' | 'bad-key' } = {}) {
+async function fakeTwelveData(opts: { restStatus?: 'ok' | 'bad-key'; minutes?: number } = {}) {
   const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await new Promise<void>((r) => wss.on('listening', () => r()));
   const port = (wss.address() as AddressInfo).port;
@@ -27,7 +27,9 @@ async function fakeTwelveData(opts: { restStatus?: 'ok' | 'bad-key' } = {}) {
     });
   });
   const restCalls: string[] = [];
-  const base = Math.floor(Date.now() / 60_000) * 60_000 - 10 * 60_000;
+  const total = opts.minutes ?? 5;
+  const base = Math.floor(Date.now() / 60_000) * 60_000 - (total + 5) * 60_000;
+  const first = base;
   const fmt = (t: number) => new Date(t).toISOString().slice(0, 19).replace('T', ' ');
   const fetchImpl = ((url: string, init?: RequestInit) => {
     restCalls.push(url);
@@ -35,8 +37,16 @@ async function fakeTwelveData(opts: { restStatus?: 'ok' | 'bad-key' } = {}) {
     if (opts.restStatus === 'bad-key' || auth !== 'apikey test-key') {
       return Promise.resolve(Response.json({ status: 'error', code: 401, message: 'bad key' }));
     }
-    const values = Array.from({ length: 5 }, (_, i) => ({
-      datetime: fmt(base + i * 60_000), open: '100.5', high: '101.25', low: '99.75', close: '100.75', volume: '12.5',
+    // Like the real API: the newest `outputsize` bars up to end_date (inclusive), ascending.
+    const q = new URL(url).searchParams;
+    const size = Number(q.get('outputsize'));
+    const endParam = q.get('end_date');
+    const lastT = base + (total - 1) * 60_000;
+    const end = endParam ? Date.parse(endParam.replace(' ', 'T') + 'Z') : lastT;
+    const count = Math.max(0, Math.min(size, Math.floor((end - first) / 60_000) + 1));
+    const from = end - (count - 1) * 60_000;
+    const values = Array.from({ length: count }, (_, i) => ({
+      datetime: fmt(from + i * 60_000), open: '100.5', high: '101.25', low: '99.75', close: '100.75', volume: '12.5',
     }));
     return Promise.resolve(Response.json({ meta: { symbol: 'BTC/USD' }, values, status: 'ok' }));
   }) as typeof fetch;
@@ -66,7 +76,7 @@ const until = async (cond: () => boolean, ms = 3000) => {
   }
 };
 
-async function startLive(o: { restStatus?: 'ok' | 'bad-key'; key?: string } = {}) {
+async function startLive(o: { restStatus?: 'ok' | 'bad-key'; key?: string; minutes?: number } = {}) {
   fake = await fakeTwelveData(o);
   app = await buildStand({
     tickMs: 60_000,
@@ -134,7 +144,20 @@ describe('Twelve Data adapter', () => {
     expect(fake!.restCalls.length).toBe(calls);
   });
 
-  it('reconnects to the upstream with a single connection at a time', async () => {
+  it('loads 7 days of history in 5000-bar pages and keeps exactly 7 days', async () => {
+    const { http } = await startLive({ minutes: 9 * 1440 });
+    await until(() => fake!.upstream.subscribed.length === 1, 5000);
+    // Startup history: newest page, then end_date paging (BTC + ETH, 3 pages each).
+    const startup = fake!.restCalls.filter((u) => u.includes('outputsize=5000'));
+    expect(startup).toHaveLength(6);
+    expect(startup.filter((u) => u.includes('end_date'))).toHaveLength(4);
+    const h = await (await fetch(`${http}/api/history?source=live&symbol=BTC/USD&from=0&limit=2000`)).json() as { bars: { t: number }[] };
+    const sevenDaysAgo = Date.now() - 7 * 1440 * 60_000;
+    expect(h.bars[0].t).toBeGreaterThanOrEqual(sevenDaysAgo - 60_000);
+    expect(h.bars[0].t).toBeLessThan(sevenDaysAgo + 10 * 60_000);
+  });
+
+    it('reconnects to the upstream with a single connection at a time', async () => {
     await startLive();
     await until(() => fake!.upstream.subscribed.length === 1);
     for (const s of fake!.upstream.sockets) s.terminate();

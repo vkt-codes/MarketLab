@@ -94,7 +94,8 @@ export class FeedClient {
 
   private async loadOlder(before: number): Promise<void> {
     const gen = this.generation;
-    const h = await this.history({ before, limit: 1000 });
+    // Big pages: 4h and 1d need days of 1-minute bars to fill the screen.
+    const h = await this.history({ before, limit: 2000 });
     if (!h || gen !== this.generation || !h.bars.length) return;
     this.chart.mergeBars(h.bars.map(toBar));
   }

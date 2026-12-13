@@ -43,7 +43,13 @@ Research behind the feature choices: [research.md](research.md).
   - A live tick updates one place.
   - The intra-bar path (D9) is almost free.
   - Highcharts and amCharts aggregate client-side; Lightweight Charts makes the app supply each timeframe (research.md).
-- **Trade-off.** Memory is bounded by a base-bar cap (50k bars by default).
+- **Trade-off.** Memory is bounded by a base-bar cap (50k bars by default). Coarse timeframes need deep 1-minute history.
+- **History depth: 7 days.**
+  - **What it gives:** about 7 daily and 40 four-hour candles.
+  - **Live** loads it at start in three 5000-bar pages (`end_date` paging, 3 credits per symbol).
+  - **The client** fills the view in 2000-bar pages.
+  - **Rejected:** 30 days. It gives a better 1d view, but costs a slower start and about 2.5 MB of history to load on a phone.
+  - **Alternative for longer ranges:** native coarse bars from the source.
 
 ### D5. Explicit, order-independent update rules
 
