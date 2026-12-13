@@ -59,6 +59,31 @@ export interface IntraPath {
   lo: number;
 }
 
+/**
+ * Machine-readable description of what is on screen, for AI agents, tests and tooling.
+ * Plain JSON: a summary of the visible data, never the raw series.
+ */
+export interface ViewDescription {
+  timeframe: Timeframe;
+  /** Bar interval in ms. */
+  interval: number;
+  /** Visible time range (open time of the first and last visible bar), or null if empty. */
+  range: { from: number; to: number; bars: number } | null;
+  /** Over the visible bars: first open, highest high, lowest low, last close, volume. */
+  summary: { open: number; high: number; low: number; close: number; change: number; changePct: number; volume: number } | null;
+  /** The newest bar of the series (may be off screen). */
+  last: Bar | null;
+  /** The bar under the crosshair, if any. */
+  hovered: Bar | null;
+  /** Missing intervals on screen. */
+  gaps: Gap[];
+  feed: { stale: boolean; msSinceLastEvent: number | null; lostUpdates: number; confirmedSeq: number };
+  /** Bar time the percent scale is anchored at, or null. */
+  percentAnchor: number | null;
+  /** True when the newest bar is on screen (new bars scroll the view). */
+  atLiveEdge: boolean;
+}
+
 export interface Layout {
   width: number;
   height: number;
@@ -318,6 +343,40 @@ export class ChartModel {
       };
     }
     return base;
+  }
+
+  describe(now: number): ViewDescription {
+    const bars = this.bars();
+    const r = this.time.visible(bars.length - 1);
+    const f = this.frame(now);
+    const copy = (b: Bar | undefined | null): Bar | null => (b ? { t: b.t, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v } : null);
+    let summary: ViewDescription['summary'] = null;
+    if (r) {
+      let high = -Infinity;
+      let low = Infinity;
+      let volume = 0;
+      for (let i = r.from; i <= r.to; i++) {
+        high = Math.max(high, bars[i].h);
+        low = Math.min(low, bars[i].l);
+        volume += bars[i].v;
+      }
+      const open = bars[r.from].o;
+      const close = bars[r.to].c;
+      summary = { open, high, low, close, change: close - open, changePct: open ? ((close - open) / open) * 100 : 0, volume };
+    }
+    const stats = this.stats();
+    return {
+      timeframe: this.tf,
+      interval: this.view.interval,
+      range: r ? { from: bars[r.from].t, to: bars[r.to].t, bars: r.to - r.from + 1 } : null,
+      summary,
+      last: copy(bars[bars.length - 1]),
+      hovered: copy(f.crosshair?.bar),
+      gaps: r ? findGaps(bars, this.view.interval, r.from, r.to) : [],
+      feed: { stale: f.stale, msSinceLastEvent: f.staleMs, lostUpdates: f.lostUpdates, confirmedSeq: stats.confirmedSeq },
+      percentAnchor: this.anchorT,
+      atLiveEdge: this.time.following(),
+    };
   }
 
   /**

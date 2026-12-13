@@ -117,6 +117,7 @@ test('public API from a plain script: kline updates, series types, verdicts and 
       setSeries(o: object): void;
       setTimeframe(t: string): void;
       stats(): { applied: number; duplicate: number; late: number; invalid: number; bars: number };
+      describe(): { timeframe: string; range: { bars: number } | null; summary: { high: number } | null; feed: { stale: boolean } };
     };
     const chart = (window as unknown as { __chart: C }).__chart;
     const MIN = 60_000;
@@ -133,10 +134,15 @@ test('public API from a plain script: kline updates, series types, verdicts and 
     chart.setSeries({ type: 'line' });
     chart.setTimeframe('4h');
     const trade = chart.pushTrades([{ seq: 1, t: now + 1000, p: 100.9, q: 1 }]);
-    return { verdicts, trade, stats: chart.stats() };
+    return { verdicts, trade, stats: chart.stats(), view: chart.describe() };
   });
   expect(r.verdicts).toEqual(['applied', 'duplicate', 'applied', 'late', 'invalid']);
   expect(r.trade).toEqual(['applied']);
   expect(r.stats).toMatchObject({ duplicate: 1, late: 1, invalid: 1 });
+  // describe(): what an AI agent or a test harness reads instead of pixels.
+  expect(r.view.timeframe).toBe('4h');
+  expect(r.view.range?.bars).toBeGreaterThan(0);
+  expect(r.view.summary?.high).toBeGreaterThan(0);
+  expect(r.view.feed.stale).toBe(false);
   expect(errors).toEqual([]);
 });

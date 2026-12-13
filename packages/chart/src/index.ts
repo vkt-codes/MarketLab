@@ -1,9 +1,9 @@
-import { ChartModel, type Frame } from './core/model.ts';
+import { ChartModel, type Frame, type ViewDescription } from './core/model.ts';
 import type { Bar, BarUpdate, FeedStats, Gap, SeqGap, Timeframe, Trade, TradeVerdict } from './core/types.ts';
 import { attachInput } from './input/pointer.ts';
 import { CanvasRenderer, DARK, EN, LIGHT, type Labels, type SeriesType, type Theme } from './render/canvas.ts';
 
-export type { Bar, BarUpdate, FeedStats, Gap, Labels, SeqGap, SeriesType, Theme, Timeframe, Trade, TradeVerdict };
+export type { Bar, BarUpdate, FeedStats, Gap, Labels, SeqGap, SeriesType, Theme, Timeframe, Trade, TradeVerdict, ViewDescription };
 export { DARK, EN, LIGHT };
 export { TIMEFRAMES } from './core/types.ts';
 
@@ -76,6 +76,11 @@ export interface Chart {
   stats(): FeedStats & { bars: number; seqGaps: SeqGap[]; confirmedSeq: number };
   /** Missing intervals currently on screen. */
   gapsInView(): Gap[];
+  /**
+   * What is on screen as plain JSON (for AI agents, tests, tooling): timeframe, visible
+   * range and OHLCV summary, newest and hovered bar, gaps, feed health, anchor.
+   */
+  describe(): ViewDescription;
   on<K extends keyof ChartEvents>(event: K, fn: Listener<ChartEvents[K]>): () => void;
   /** Remove every listener, timer, observer, animation frame and DOM node. */
   destroy(): void;
@@ -299,6 +304,10 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
     },
     stats: () => model.stats(),
     gapsInView: () => model.gapsInView(),
+    describe: () => {
+      alive();
+      return model.describe(Date.now());
+    },
     on(event, fn) {
       let set = listeners.get(event);
       if (!set) listeners.set(event, (set = new Set()));

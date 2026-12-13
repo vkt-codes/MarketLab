@@ -105,6 +105,20 @@ Alt+click a bar, or use the button, to rescale the axis to percent change from t
 
 Both give the same verdicts.
 
+### D19. `describe()`: the chart, readable by machines
+
+- **What.** A canvas is opaque to anything that is not a human eye. `describe()` returns what is on screen as plain JSON:
+  - timeframe and visible range;
+  - an OHLCV summary of the visible bars with the change in %;
+  - the newest and the hovered bar;
+  - gaps on screen;
+  - feed health;
+  - the percent anchor;
+  - whether the view is at the live edge.
+- **Who uses it.** An AI agent can answer "what is the chart showing?" without screenshots. A test harness can assert on it instead of pixels.
+- **Data hygiene.** It returns a summary and copies, never the raw series or internal objects (tested).
+- **Rejected.** An MCP server for agents to drive the stand. It is not a library feature, and its cost would come from the reliability work. Ready-made sentences for screen readers: that is the app's job, with its own language.
+
 ### Left out on purpose
 
 - **Indicators and drawing tools.** They are broad but shallow, they would not be reliable in the time we had, and the brief rewards depth.

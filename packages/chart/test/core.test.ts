@@ -318,7 +318,34 @@ describe('ChartModel (platform-free, no DOM)', () => {
     return m;
   };
 
-  it('feature C: percent mode anchored at the clicked bar reads 0% there', () => {
+  it('describe(): visible range, summary, gaps, feed health, as plain JSON copies', () => {
+    const m = new ChartModel({ staleAfter: 5000 });
+    m.setLayout({ width: 800, height: 400, axisRight: 60, axisBottom: 28 });
+    m.setHistory([...history(50), ...history(60).slice(55)], 0);
+    const d = m.describe(T0);
+    expect(d.timeframe).toBe('1m');
+    expect(d.range?.to).toBe(T0 + 59 * MINUTE);
+    const r = d.range!;
+    const vis = m.bars().filter((b) => b.t >= r.from && b.t <= r.to);
+    expect(r.bars).toBe(vis.length);
+    expect(d.summary).toMatchObject({ open: vis[0].o, close: vis[vis.length - 1].c, high: Math.max(...vis.map((b) => b.h)), low: Math.min(...vis.map((b) => b.l)) });
+    expect(d.summary!.changePct).toBeCloseTo(((vis[vis.length - 1].c - vis[0].o) / vis[0].o) * 100, 9);
+    expect(d.gaps).toEqual([{ from: T0 + 50 * MINUTE, to: T0 + 55 * MINUTE, missing: 5 }]);
+    expect(d.feed).toMatchObject({ stale: false, msSinceLastEvent: null, lostUpdates: 0 });
+    expect(d.atLiveEdge).toBe(true);
+    // It is JSON-safe and does not hand out internal objects.
+    expect(JSON.parse(JSON.stringify(d))).toEqual(d);
+    d.last!.c = -1;
+    expect(m.bars()[m.bars().length - 1].c).not.toBe(-1);
+  });
+
+  it('describe() on an empty chart', () => {
+    const m = new ChartModel();
+    m.setLayout({ width: 800, height: 400, axisRight: 60, axisBottom: 28 });
+    expect(m.describe(T0)).toMatchObject({ range: null, summary: null, last: null, gaps: [] });
+  });
+
+    it('feature C: percent mode anchored at the clicked bar reads 0% there', () => {
     const m = model();
     const f0 = m.frame(T0);
     const c = f0.candles[f0.candles.length - 10];

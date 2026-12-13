@@ -82,6 +82,7 @@ Times are UTC epoch milliseconds. Prices and sizes are numbers; the library only
 |---|---|
 | `stats()` | Counts of applied, late, duplicate, invalid, stale and revised data; bar count; lost sequence ranges; last confirmed sequence. |
 | `gapsInView()` | Missing intervals currently on screen. |
+| `describe()` | What is on screen as plain JSON, for AI agents, tests and tooling: timeframe, visible range, OHLCV summary of the visible bars (with change %), newest and hovered bar, gaps, feed health (stale, lost updates), percent anchor, whether the view is at the live edge. A summary, never the raw series. |
 | `on('crosshair', fn)` | `{ bar, price }` under the pointer, or `null`. |
 | `on('seqGap', fn)` | Lost live messages: backfill with `mergeBars`. |
 | `on('needOlder', fn)` | `{ before }`: the oldest bar is on screen; load older history with `mergeBars`. |
