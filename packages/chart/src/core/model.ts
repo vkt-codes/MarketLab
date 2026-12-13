@@ -169,6 +169,7 @@ export class ChartModel {
     const after = this.bars();
     if (following || rightT === null) {
       this.time.rightOffset = Math.max(offset, 0);
+      this.fitIfSparse();
       this.time.clamp(after.length - 1);
     } else {
       // Keep the same moment at the right edge.
@@ -177,6 +178,15 @@ export class ChartModel {
       this.time.alignRight(i, after.length - 1);
     }
     this.syncAppend(true);
+  }
+
+  /** Few bars for the width (e.g. 1h right after load): widen them to use the space. */
+  private fitIfSparse(): void {
+    const n = this.bars().length;
+    const w = this.time.width;
+    if (n > 0 && w > 0 && n * this.time.spacing < w * 0.8) {
+      this.time.spacing = Math.max(this.time.minSpacing, Math.min(this.time.maxSpacing, w / (n + this.time.rightOffset + 1)));
+    }
   }
 
   pan(dx: number): void {
@@ -231,7 +241,7 @@ export class ChartModel {
     const r = this.time.visible(last);
     const staleMs = this.lastEventAt === null ? null : Math.max(0, now - this.lastEventAt);
     const base: Frame = {
-      width, height, plot, volumeTop: plot.h * 0.8, spacing: this.time.spacing,
+      width, height, plot, volumeTop: plot.h, spacing: this.time.spacing,
       candles: [], gaps: [], priceTicks: [], priceDecimals: 2, timeTicks: [], last: null,
       staleMs, stale: staleMs !== null && staleMs > this.staleAfter,
       lostUpdates: this.series.seqGaps().reduce((n, g) => n + g.to - g.from + 1, 0),
@@ -242,12 +252,13 @@ export class ChartModel {
     const anchorBar = this.anchorT === null ? undefined : bars.find((b) => b.t === this.anchorT);
     this.price.anchor = anchorBar ? anchorBar.c : null;
     this.price.fit(bars, r.from, r.to);
-    // Volume takes the lower 20% of the plot: scale prices into the upper part.
-    this.price.height = plot.h * 0.8 - 8;
-
     let maxV = 0;
     for (let i = r.from; i <= r.to; i++) maxV = Math.max(maxV, bars[i].v);
-    const volH = plot.h * 0.2;
+    // Volume takes the lower 20% of the plot, but only when there is volume to show
+    // (some feeds, e.g. crypto prices from Twelve Data, have none).
+    const volH = maxV > 0 ? plot.h * 0.2 : 0;
+    base.volumeTop = plot.h - volH;
+    this.price.height = plot.h - volH - 8;
     for (let i = r.from; i <= r.to; i++) {
       const b = bars[i];
       const rev = this.revisedLevel(b.t, now);

@@ -269,10 +269,14 @@ export class CanvasRenderer {
     ctx.textAlign = 'left';
     ctx.direction = 'ltr';
     for (const p of f.priceTicks) {
-      if (p.y < 6 || p.y > plot.h * 0.8) continue;
+      if (p.y < 6 || p.y > f.volumeTop - 6) continue;
+      // Do not draw a tick label under the last-price tag.
+      if (f.last && Math.abs(p.y - f.last.y) < 18) continue;
       ctx.fillText(this.num(p.value, f.priceDecimals) + (f.percent ? '%' : ''), plot.w + 8, p.y);
     }
     ctx.textAlign = 'center';
+    // Dates may contain words (e.g. Arabic month names): use the locale's direction.
+    ctx.direction = this.opts.dir;
     for (const tt of f.timeTicks) {
       // Skip labels that would be cut by the edges.
       if (tt.x < 24 || tt.x > plot.w - 24) continue;
@@ -291,7 +295,7 @@ export class CanvasRenderer {
     const badges: [string, string][] = [];
     if (stale && f.staleMs !== null) badges.push([this.tr(this.opts.labels.stale, Math.floor(f.staleMs / 1000)), t.stale]);
     if (f.lostUpdates > 0) badges.push([this.tr(this.opts.labels.lost, f.lostUpdates), t.gap]);
-    let by = plot.h * 0.8 - 10;
+    let by = f.volumeTop - 14;
     for (const [text, color] of badges) {
       this.badge(ctx, text, color, by, plot.w);
       by -= 24;

@@ -207,7 +207,7 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
       const n = model.setHistory(bars, o?.lastSeq);
       olderAsked = -1;
       layout();
-      schedule();
+      afterView();
       return n;
     },
     mergeBars(bars, o) {
@@ -215,7 +215,7 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
       const n = model.mergeBars(bars, o?.lastSeq, Date.now());
       checkSeqGaps();
       layout();
-      schedule();
+      afterView();
       return n;
     },
     pushTrades(trades) {
@@ -235,7 +235,7 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
       alive();
       model.setTimeframe(tf);
       layout();
-      schedule();
+      afterView();
       emit('timeframe', tf);
     },
     getTimeframe: () => model.timeframe,
