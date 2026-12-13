@@ -1,4 +1,4 @@
-import type { Bar } from './types.ts';
+import type { Bar } from '../types.ts';
 
 /**
  * Vertical scale. Auto-fits the visible bars; optionally shows percent change from an

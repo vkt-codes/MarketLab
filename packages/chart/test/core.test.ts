@@ -345,6 +345,35 @@ describe('ChartModel (platform-free, no DOM)', () => {
     expect(m.describe(T0)).toMatchObject({ range: null, summary: null, last: null, gaps: [] });
   });
 
+    it('Frame is the whole renderer contract: plain, finite, JSON-safe data (what a Flutter painter would get)', () => {
+    // Runs in Node: no window, document or canvas exist here.
+    expect(typeof (globalThis as { document?: unknown }).document).toBe('undefined');
+    const m = new ChartModel();
+    m.setLayout({ width: 800, height: 400, axisRight: 60, axisBottom: 28 });
+    m.setHistory([...history(50), ...history(60).slice(55)], 0);
+    m.applyTrade(trade(1, 3600, 120), T0);
+    m.setPointer({ x: 300, y: 150 });
+    m.anchorAtX(200);
+    const f = m.frame(T0 + 1000);
+    expect(JSON.parse(JSON.stringify(f))).toEqual(f);
+    const walk = (v: unknown, path: string): void => {
+      if (v === null) return;
+      if (Array.isArray(v)) return v.forEach((x, i) => walk(x, `${path}[${i}]`));
+      if (typeof v === 'object') {
+        expect(Object.getPrototypeOf(v), path).toBe(Object.prototype); // no class instances
+        for (const [k, x] of Object.entries(v as Record<string, unknown>)) walk(x, `${path}.${k}`);
+        return;
+      }
+      expect(['number', 'string', 'boolean'], path).toContain(typeof v);
+      if (typeof v === 'number') expect(Number.isFinite(v), path).toBe(true);
+    };
+    walk(f, 'frame');
+    expect(f.candles.length).toBeGreaterThan(0);
+    expect(f.gaps.length).toBe(1);
+    expect(f.crosshair?.bar).not.toBeNull();
+    expect(f.anchor).not.toBeNull();
+  });
+
     it('feature C: percent mode anchored at the clicked bar reads 0% there', () => {
     const m = model();
     const f0 = m.frame(T0);

@@ -119,4 +119,5 @@ The chart draws one price series (as candles, a line or an area) plus volume. Se
 ## Read more
 
 - [docs/decisions.md](docs/decisions.md): every significant decision, what we rejected and why, and what did not work the first time.
+- [docs/porting-flutter.md](docs/porting-flutter.md): the layer map, the `Frame` contract, and what moves to Dart unchanged versus what is rewritten.
 - [docs/research.md](docs/research.md): where existing charting tools create friction, and how that shaped the features.

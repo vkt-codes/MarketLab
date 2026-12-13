@@ -1,4 +1,4 @@
-import { ChartModel, type Frame, type ViewDescription } from './core/model.ts';
+import { ChartModel, type Frame, type ViewDescription } from './core/state/model.ts';
 import type { Bar, BarUpdate, FeedStats, Gap, SeqGap, Timeframe, Trade, TradeVerdict } from './core/types.ts';
 import { attachInput } from './input/pointer.ts';
 import { CanvasRenderer, DARK, EN, LIGHT, type Labels, type SeriesType, type Theme } from './render/canvas.ts';

@@ -1,4 +1,4 @@
-import type { Frame } from '../core/model.ts';
+import type { Frame } from '../core/state/model.ts';
 import type { Bar } from '../core/types.ts';
 
 export interface Theme {

@@ -29,7 +29,50 @@ describe('Library boundaries', () => {
     }
   });
 
-  it('core does not import rendering or input', () => {
+  /**
+   * Layers and the only directions they may depend in. Anything else is a design break:
+   *   types <- math <- data <- state <- render (types only), index (the adapter)
+   *   input knows nothing of the core.
+   */
+  it('layers depend only downwards', () => {
+    const src = join(root, 'src');
+    const layerOf = (file: string): string => {
+      const rel = file.slice(src.length + 1).replace(/\\/g, '/');
+      if (rel === 'core/types.ts' || rel === 'core/index.ts') return rel === 'core/types.ts' ? 'types' : 'core-index';
+      const m = /^core\/(math|data|state)\//.exec(rel);
+      if (m) return m[1];
+      if (rel.startsWith('render/')) return 'render';
+      if (rel.startsWith('input/')) return 'input';
+      return 'adapter';
+    };
+    const allowed: Record<string, string[]> = {
+      types: [],
+      math: ['types', 'math'],
+      data: ['types', 'math', 'data'],
+      state: ['types', 'math', 'data', 'state'],
+      render: ['types', 'state', 'render'],
+      input: ['input'],
+      'core-index': ['types', 'math', 'data', 'state'],
+      adapter: ['types', 'math', 'data', 'state', 'render', 'input', 'core-index'],
+    };
+    const edges: string[] = [];
+    for (const f of files(src)) {
+      const text = readFileSync(f, 'utf8');
+      for (const m of text.matchAll(/^(import|export)\s+(type\s+)?[^'"]*from\s+'([^']+)'/gm)) {
+        const target = resolve(dirname(f), m[3]);
+        const from = layerOf(f);
+        const to = layerOf(target);
+        edges.push(`${from}->${to}`);
+        expect(allowed[from], `${f} -> ${m[3]} (${from} -> ${to})`).toContain(to);
+        // Rendering may only use core *types* (the Frame contract), never core code.
+        if (from === 'render' && to !== 'render') expect(m[2], `${f}: use "import type" for ${m[3]}`).toBeTruthy();
+      }
+    }
+    // The test is not vacuous: these edges exist.
+    for (const e of ['math->types', 'data->math', 'state->data', 'render->state']) expect(edges).toContain(e);
+  });
+
+    it('core does not import rendering or input', () => {
     for (const f of files(join(root, 'src', 'core'))) {
       expect(readFileSync(f, 'utf8'), f).not.toMatch(/from\s+'\.\.\/(render|input)/);
     }

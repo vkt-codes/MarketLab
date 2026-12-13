@@ -18,6 +18,9 @@ Research behind the feature choices: [research.md](research.md).
   We verified each guard by adding a violating file and watching it fail.
 - **Rejected.** A single chart class mixing state and drawing, as most libraries do. It is faster to write, but the brief grades portability.
 
+- **Layers inside the core (enforced).** The core is split into `math` (scales, aggregation, search: pure functions), `data` (the series store and derived timeframes) and `state` (the model that produces a `Frame`). A test resolves every import and allows only downward edges: types ← math ← data ← state ← render. Render may take only *types* from the core, and input knows nothing of the core. Planted violations were checked: a math module importing the store, and the renderer importing model code; both fail. Earlier, `aggregate.ts` imported a helper from the store, so math depended on data. That was found while preparing this split and fixed.
+- **Lint vs test.** A lint rule that forbade more than one `../` (to keep imports inside the package) stopped making sense once the core had nested folders. The boundary test resolves real paths instead, so the rule was dropped rather than loosened.
+
 ### D2. Zero runtime dependencies, no framework
 
 - **Choice.** The library is plain TypeScript. It builds to ESM (for bundlers) and IIFE (for a plain `<script>`, a WebView or a CMS page), about 12 kB gzip, with TypeScript declarations. Every build installs the package into a throwaway project and type-checks a consumer with two module resolutions.

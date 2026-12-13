@@ -1,8 +1,9 @@
-import { findGaps, TimeframeView } from './aggregate.ts';
-import { decimalsFor, niceStep, PriceScale } from './price-scale.ts';
-import { Series, type Tick } from './series.ts';
-import { timeTicks, TimeScale, type TimeTick } from './time-scale.ts';
-import { TIMEFRAMES, type Bar, type BarUpdate, type Gap, type Timeframe, type Trade, type TradeVerdict } from './types.ts';
+import { TimeframeView } from '../data/timeframe-view.ts';
+import { findGaps } from '../math/aggregate.ts';
+import { decimalsFor, niceStep, PriceScale } from '../math/price-scale.ts';
+import { Series, type Tick } from '../data/series.ts';
+import { timeTicks, TimeScale, type TimeTick } from '../math/time-scale.ts';
+import { TIMEFRAMES, type Bar, type BarUpdate, type Gap, type Timeframe, type Trade, type TradeVerdict } from '../types.ts';
 
 export interface ModelOptions {
   /** Base interval of history and live bars (ms). Default 1 minute. */

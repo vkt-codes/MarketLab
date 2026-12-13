@@ -1,3 +1,4 @@
+import { lowerBound } from '../math/search.ts';
 import {
   alignTime,
   isValidBar,
@@ -7,7 +8,7 @@ import {
   type SeqGap,
   type Trade,
   type TradeVerdict,
-} from './types.ts';
+} from '../types.ts';
 
 export interface SeriesOptions {
   /** Base bar interval in ms (all timeframes are aggregated from it). */
@@ -373,16 +374,4 @@ function sanitize(bars: readonly Bar[], interval: number): Bar[] {
     byT.set(t, { t, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v });
   }
   return [...byT.values()].sort((a, b) => a.t - b.t);
-}
-
-/** First index whose key is >= value (array must be sorted by key). */
-export function lowerBound<T>(arr: readonly T[], value: number, key: (x: T) => number): number {
-  let lo = 0;
-  let hi = arr.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (key(arr[mid]) < value) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
 }
