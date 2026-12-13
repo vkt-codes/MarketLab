@@ -188,6 +188,10 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
     },
   }, ac.signal);
 
+  // Measure right away, so the chart has a size (and describe() a range) before the first
+  // frame; the observer then follows every later change.
+  const rect = container.getBoundingClientRect();
+  setSize(rect.width, rect.height);
   let ro: ResizeObserver | undefined;
   if (opts.autoSize !== false && typeof win.ResizeObserver === 'function') {
     ro = new win.ResizeObserver((entries) => {
@@ -195,9 +199,6 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
       if (r) setSize(r.width, r.height);
     });
     ro.observe(container);
-  } else {
-    const r = container.getBoundingClientRect();
-    setSize(r.width, r.height);
   }
 
   // Once a second: refresh the "no updates for Ns" badge. Only redraws when it changes.

@@ -34,7 +34,16 @@ chart.setTimeframe('15m');
 chart.destroy();                         // removes every listener, timer, frame and node
 ```
 
-Without a bundler, use a plain `<script>` (global `MarketLabChart`): see [demo/embed.html](demo/embed.html). TypeScript declarations ship with the package; every build type-checks a throwaway consumer project against them.
+Without a bundler, use a plain `<script>` (global `MarketLabChart`), see [demo/embed.html](demo/embed.html), or `<script type="module">` with the ESM build.
+
+**Tested host contexts:**
+- a TypeScript consumer (bundler and node16 resolution);
+- plain JS (classic script and ES module);
+- a same-origin iframe driven from the parent page;
+- a sandboxed cross-origin iframe;
+- a WebView without `ResizeObserver` (manual `resize()`);
+- `destroy()` after the host already removed the container;
+- touch pinch, swipe and long-press on a phone viewport. TypeScript declarations ship with the package; every build type-checks a throwaway consumer project against them.
 
 ### API reference
 
