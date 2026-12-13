@@ -1,0 +1,21 @@
+# Local run of the same image that is deployed: docker compose up --build, then http://localhost:8080
+name: marketlab
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    init: true
+    # Optional: put TWELVEDATA_API_KEY in .env for live data; without it the simulation runs.
+    env_file:
+      - path: .env
+        required: false
+    stop_grace_period: 10s
+    ports:
+      - '127.0.0.1:${PORT:-8080}:8080'
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:8080/api/sources']
+      interval: 10s
+      start_period: 10s
+      start_interval: 1s

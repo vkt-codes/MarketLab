@@ -117,6 +117,22 @@ Alt+click a bar, or use the button, to rescale the axis to percent change from t
 - **Why.** On a public link, a global fault switch would let one visitor break the demo for everyone, judges included.
 - **Limits.** Max 200 browser connections (close code 1013 above that), and one fault action per second per connection.
 
+## Packaging and deployment
+
+### D15. One container: Nginx and the stand together
+
+- **Choice.** A single image runs Nginx (it serves the demo and proxies `/api` and `/ws`) and the Node stand. A small Node entry point starts both and stops the container if either dies, so the platform restarts it instead of serving a half-working demo. Nginx listens on `$PORT`.
+- **Why.**
+  - The public link is hosted on Railway, which runs one container per service. Two services would make Nginx resolve the stand over Railway's private IPv6 DNS, a moving part we did not want hours before the deadline.
+  - Locally, `docker compose up` runs the very same image.
+- **Rejected.** Serving static files from Fastify. That needs an extra dependency, and our strict route rules (every route declares response schemas) do not fit binary files.
+- **Hardening.**
+  - Runs as the unprivileged `node` user.
+  - Base images are pinned by digest.
+  - The Nginx config is tested at build time.
+  - Requests are rate-limited per IP on `/api`.
+  - The API key comes from the platform's secret variables.
+
 ## What did not work the first time
 
 1. **The order-independence test failed.** Without history, a late trade for an earlier minute was marked `stale`. A trade is now stale only before the history start or before bars dropped by the memory limit.
@@ -127,3 +143,5 @@ Alt+click a bar, or use the button, to rescale the axis to percent change from t
 6. **A Vite cache inside `packages/chart` made Vitest intermittently lose its runner.** We moved the build cache out of the package.
 7. **A commit chain reported success while lint had failed,** because the output was piped through `grep`. Checks now use the real exit code before every commit.
 8. **The first demo e2e test was too easy.** Trades already covered by loaded history also count as duplicates, so "duplicates > 0" passed without any fault. The test now measures the increase after enabling the fault.
+9. **The first container crashed at start.** The build-time `nginx -t` ran as root and left a root-owned pid file that the unprivileged runtime could not overwrite. The entry point did its job and stopped the container instead of running half-broken. Fix: clean up after the test, then hand the directories to `node`.
+10. **A `; true` at the end of a Dockerfile `RUN`** would also have swallowed a failed `npm ci`. We caught it in review before the first build and split the commands.
