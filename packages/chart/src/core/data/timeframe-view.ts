@@ -10,6 +10,9 @@ import type { Series } from './series.ts';
 export class TimeframeView {
   private bars: Bar[] = [];
   private seen = -1;
+  private baseStart: number | undefined;
+  /** Full rebuilds so far (tests use it to prove updates are incremental). */
+  fullRebuilds = 0;
 
   private readonly series: Series;
   readonly interval: number;
@@ -29,9 +32,12 @@ export class TimeframeView {
     const base = this.series.all();
     if (this.interval === this.series.interval) {
       this.bars = base as Bar[];
-    } else if (changed === -Infinity || this.bars.length === 0 || (base[0] && base[0].t > this.bars[0].t)) {
-      // Full rebuild: unknown change, first build, or old bars were trimmed from the base.
+    } else if (changed === -Infinity || this.bars.length === 0 || (base[0] && base[0].t !== this.baseStart)) {
+      // Full rebuild: unknown change, first build, or the base start moved (trim, older history).
+      // Note: history rarely starts on a bucket boundary, so compare the base start itself,
+      // not the first bucket time (that made every update a full rebuild).
       this.bars = aggregate(base, this.interval);
+      this.fullRebuilds++;
     } else {
       const bucket = alignTime(changed, this.interval);
       const keep = lowerBound(this.bars, bucket, (b) => b.t);
@@ -39,6 +45,7 @@ export class TimeframeView {
       aggregate(base, this.interval, lowerBound(base, bucket, (b) => b.t), this.bars);
     }
     this.seen = this.series.version;
+    this.baseStart = base[0]?.t;
     return this.bars;
   }
 

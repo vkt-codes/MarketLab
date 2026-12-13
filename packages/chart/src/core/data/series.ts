@@ -196,6 +196,7 @@ export class Series {
         this.lastSeq[i] = -Infinity;
         if (priceChanged && !(liveT !== undefined && b.t >= liveT)) {
           this.revisedAt.set(b.t, now);
+          if (this.revisedAt.size > 1000) this.revisedAt.delete(this.revisedAt.keys().next().value!);
           this.stats.revised++;
           this.lastRevised.push(b.t);
         }
@@ -351,6 +352,10 @@ export class Series {
     this.seen.add(seq);
     this.missing.delete(seq);
     if (seq > this.maxSeq) {
+      // Seqs older than the window can no longer be tracked: drop them now, not later,
+      // so a run of jumps cannot grow the set to millions of entries.
+      const floorNow = seq - this.seqWindow;
+      if (this.missing.size > this.seqWindow) for (const m of this.missing) if (m < floorNow) this.missing.delete(m);
       const start = Math.max(this.maxSeq + 1, seq - this.seqWindow);
       if (this.maxSeq >= 0 || this.historySeq >= 0) for (let s = start; s < seq; s++) if (!this.seen.has(s)) this.missing.add(s);
       this.maxSeq = seq;

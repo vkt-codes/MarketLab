@@ -25,7 +25,9 @@ export class PriceScale {
       if (b.h > hi) hi = b.h;
     }
     if (!Number.isFinite(lo) || !Number.isFinite(hi)) return;
-    if (hi === lo) {
+    // Flat, or different only by float noise (e.g. 0.3 vs 0.1 + 0.2): open a small window
+    // around the value instead of dividing by (almost) zero.
+    if (hi - lo <= Math.abs(hi) * 1e-9) {
       // Flat data: open a small window around the value instead of dividing by zero.
       const pad = Math.abs(hi) * 0.001 || 1;
       lo -= pad;
@@ -47,7 +49,7 @@ export class PriceScale {
 
   /** Value as shown on the axis: price, or percent from the anchor. */
   display(price: number): number {
-    return this.anchor ? (price / this.anchor - 1) * 100 : price;
+    return this.anchor !== null && this.anchor !== 0 ? (price / this.anchor - 1) * 100 : price;
   }
 
   /** Axis ticks in display units, mapped back to prices for positioning. */
@@ -60,7 +62,9 @@ export class PriceScale {
     const step = niceStep((b - a) / count);
     if (!(step > 0)) return [];
     const out: { price: number; value: number }[] = [];
-    for (let v = Math.ceil(a / step) * step; v <= b; v += step) {
+    // Bounded: a step below float resolution must not loop forever.
+    const first = Math.ceil(a / step) * step;
+    for (let k = 0, v = first; v <= b && k <= count + 2; k++, v = first + k * step) {
       const value = Number(v.toFixed(10));
       const price = this.anchor ? this.anchor * (1 + value / 100) : value;
       out.push({ price, value });

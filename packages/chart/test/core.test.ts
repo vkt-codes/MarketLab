@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aggregate, ChartModel, findGaps, MAX_SPACING, MINUTE, TIMEFRAMES, niceStep, PriceScale, Series, TimeframeView, TimeScale, type Bar, type Trade } from '../src/core/index.ts';
+import { aggregate, ChartModel, findGaps, MAX_SPACING, MINUTE, PriceScale as PS, TIMEFRAMES, niceStep, PriceScale, Series, TimeframeView, TimeScale, type Bar, type Trade } from '../src/core/index.ts';
 
 const T0 = Date.UTC(2026, 11, 13, 12, 0);
 const bar = (i: number, c = 100 + i): Bar => ({ t: T0 + i * MINUTE, o: c, h: c + 1, l: c - 1, c, v: 10 });
@@ -444,12 +444,13 @@ describe('ChartModel (platform-free, no DOM)', () => {
     const m = new ChartModel({ staleAfter: 5000 });
     m.setLayout({ width: 800, height: 400, axisRight: 60, axisBottom: 28 });
     m.setHistory([...history(50), ...history(60).slice(55)], 0);
-    m.applyTrade(trade(1, 60 * 60, 120), T0);
-    const fresh = m.frame(T0 + 1000);
+    const now = T0 + 60 * MINUTE;
+    m.applyTrade(trade(1, 60 * 60, 120), now);
+    const fresh = m.frame(now + 1000);
     expect(fresh.gaps).toHaveLength(1);
     expect(fresh.gaps[0].missing).toBe(5);
     expect(fresh.stale).toBe(false);
-    expect(m.frame(T0 + 6000).stale).toBe(true);
+    expect(m.frame(now + 6000).stale).toBe(true);
   });
 
   it('feature B: intra-bar path from base bars inside a 15m bar', () => {
@@ -509,5 +510,107 @@ describe('ChartModel (platform-free, no DOM)', () => {
     const after = m.frame(T0);
     const rightT2 = m.bars()[Math.round(m.time.index(after.plot.w, m.bars().length - 1) - 0.5)].t;
     expect(Math.abs(rightT2 - rightT)).toBeLessThanOrEqual(5 * MINUTE);
+  });
+});
+
+describe('Review fixes (independent review, 2026-12-13)', () => {
+  const mk = (from: number, n: number, step = MINUTE) => Array.from({ length: n }, (_, i) => ({ t: from + i * step, o: 100, h: 101, l: 99, c: 100.5, v: 1 }));
+
+  it('price ticks: a float-noise range cannot hang the frame', () => {
+    const p = Object.assign(new PS(), { height: 360 });
+    p.fit([{ t: 0, o: 0.3, h: 0.1 + 0.2, l: 0.3, c: 0.3, v: 0 }], 0, 0);
+    const ticks = p.ticks();
+    expect(ticks.length).toBeGreaterThan(0);
+    expect(ticks.length).toBeLessThan(20);
+  });
+
+  it('aggregation stays incremental when history does not start on a bucket boundary', () => {
+    const s = new Series({ interval: MINUTE });
+    s.setHistory(mk(T0 + 7 * MINUTE, 200), 0); // starts at 12:07
+    const v = new TimeframeView(s, 15 * MINUTE);
+    v.get();
+    expect(v.fullRebuilds).toBe(1);
+    for (let i = 1; i <= 50; i++) {
+      s.applyTrade({ seq: i, t: T0 + 207 * MINUTE + i * 1000, p: 100 + i / 100, q: 1 });
+      v.get();
+    }
+    expect(v.fullRebuilds).toBe(1); // 50 updates, no full rebuild
+    expect(v.get()).toEqual(aggregate(s.all(), 15 * MINUTE));
+  });
+
+  it('percent anchor survives a timeframe switch (snapped to the containing bar)', () => {
+    const m = new ChartModel();
+    m.setLayout({ width: 800, height: 400, axisRight: 60, axisBottom: 28 });
+    m.setHistory(mk(T0, 300), 0);
+    m.setAnchorTime(T0 + 37 * MINUTE);
+    m.setTimeframe('15m');
+    const f = m.frame(T0);
+    expect(f.percent).toBe(true);
+    expect(m.anchorTime).toBe(T0 + 30 * MINUTE);
+    expect(m.price.display(f.anchor!.price)).toBeCloseTo(0, 9);
+    // An anchor with no bar (inside a gap) is not shown as percent.
+    const g = new ChartModel();
+    g.setLayout({ width: 800, height: 400, axisRight: 60, axisBottom: 28 });
+    g.setHistory([...mk(T0, 10), ...mk(T0 + 20 * MINUTE, 10)], 0);
+    g.setAnchorTime(T0 + 15 * MINUTE);
+    expect(g.frame(T0).percent).toBe(false);
+    expect(g.describe(T0).percentAnchor).toBeNull();
+  });
+
+  it('revisedFor: 0 records nothing and does not animate forever', () => {
+    const m = new ChartModel({ revisedFor: 0 });
+    m.setLayout({ width: 800, height: 400, axisRight: 60, axisBottom: 28 });
+    m.setHistory(mk(T0, 10), 0);
+    m.mergeBars([{ ...mk(T0, 1)[0], c: 90, l: 89 }], undefined, T0);
+    expect(m.animating()).toBe(false);
+  });
+
+  it('lost-seq memory stays bounded under big jumps', () => {
+    const s = new Series({ interval: MINUTE, seqWindow: 1000 });
+    for (let i = 1; i <= 3000; i++) s.applyTrade({ seq: i * 100, t: T0 + i * 10, p: 100, q: 1 });
+    const missing = (s as unknown as { missing: Set<number> }).missing;
+    expect(missing.size).toBeLessThanOrEqual(2 * 1000);
+  });
+
+  it('visible range: a bar that only touches the edge is not "on screen"', () => {
+    const ts = Object.assign(new TimeScale(), { width: 800, spacing: 10, rightOffset: 0 });
+    expect(ts.visible(99)).toEqual({ from: 20, to: 99 });
+    for (const i of [20, 99]) {
+      const x = ts.x(i, 99);
+      expect(x + 5).toBeGreaterThan(0);
+      expect(x - 5).toBeLessThan(800);
+    }
+  });
+
+  it('narrow plots keep at least three bars and the live edge', () => {
+    const ts = Object.assign(new TimeScale(), { width: 280, spacing: 8, rightOffset: 3 });
+    // Zoom in at the newest bar: it must stay on screen however far we zoom.
+    for (let i = 0; i < 30; i++) ts.zoom(1.5, ts.x(999, 999), 999);
+    expect(ts.spacing).toBeLessThanOrEqual(280 / 3);
+    expect(ts.following()).toBe(true);
+    const x = ts.x(999, 999);
+    expect(x).toBeGreaterThan(0);
+    expect(x).toBeLessThan(280);
+  });
+
+  it('duplicates do not count as a live feed; future timestamps are invalid', () => {
+    const m = new ChartModel({ staleAfter: 5000 });
+    m.setLayout({ width: 800, height: 400, axisRight: 60, axisBottom: 28 });
+    const now = T0 + 11 * MINUTE;
+    m.setHistory(mk(T0, 10), 100); // e.g. a client that saw seq 100 before the server restarted
+    expect(m.applyTrade({ seq: 5, t: T0 + 10 * MINUTE, p: 100, q: 1 }, now)).toBe('duplicate');
+    expect(m.frame(now + 6000).staleMs).toBeNull(); // a replay is not a live event
+    expect(m.applyTrade({ seq: 101, t: T0 + 10 * MINUTE, p: 100, q: 1 }, now)).toBe('applied');
+    expect(m.frame(now + 6000).stale).toBe(true);
+    expect(m.applyTrade({ seq: 102, t: now + 60 * MINUTE, p: 100, q: 1 }, now)).toBe('invalid');
+    expect(m.applyBar({ ...mk(now + 60 * MINUTE, 1)[0] }, now)).toBe('invalid');
+  });
+
+  it('at the memory cap the chart stops asking for older history', () => {
+    const m = new ChartModel({ maxBars: 100 });
+    m.setLayout({ width: 1200, height: 400, axisRight: 60, axisBottom: 28 });
+    m.setHistory(mk(T0, 100), 0);
+    m.setTimeframe('1h'); // everything on screen, left edge visible
+    expect(m.needsOlder()).toBe(false);
   });
 });

@@ -41,8 +41,10 @@ export class TimeScale {
   /** Integer index range that has any part on screen, clamped to existing bars. */
   visible(last: number): { from: number; to: number } | null {
     if (last < 0 || this.width <= 0) return null;
-    const from = Math.max(0, Math.floor(this.index(0, last) - 0.5));
-    const to = Math.min(last, Math.ceil(this.index(this.width, last) + 0.5));
+    // Bar i covers indices (i - 0.5, i + 0.5): keep bars with any part on screen, no more.
+    // (A bar whose edge only touches the plot edge is not on screen.)
+    const from = Math.max(0, Math.floor(this.index(0, last) - 0.5) + 1);
+    const to = Math.min(last, Math.ceil(this.index(this.width, last) + 0.5) - 1);
     return from > to ? null : { from, to };
   }
 
@@ -58,10 +60,15 @@ export class TimeScale {
    */
   fitSpacing(last: number): number {
     const n = Math.max(1, last + 1) + RIGHT_PAD;
-    return clamp(this.width / n, this.minSpacing, this.maxSpacing);
+    return clamp(this.width / n, this.minSpacing, this.effectiveMax());
   }
 
-  /** True when the view is exactly "all bars fit" (the default for sparse data). */
+  /** Max spacing for this width: at least three bars stay on screen on narrow plots. */
+  effectiveMax(): number {
+    return this.width > 0 ? Math.max(this.minSpacing, Math.min(this.maxSpacing, this.width / 3)) : this.maxSpacing;
+  }
+
+    /** True when the view is exactly "all bars fit" (the default for sparse data). */
   isFitted(last: number): boolean {
     return this.width > 0 && Math.abs(this.spacing - this.fitSpacing(last)) < 1e-6 && Math.abs(this.rightOffset - RIGHT_PAD) < 1e-6;
   }
@@ -90,7 +97,7 @@ export class TimeScale {
         return;
       }
     } else {
-      this.spacing = Math.min(this.spacing * factor, this.maxSpacing);
+      this.spacing = Math.min(this.spacing * factor, this.effectiveMax());
     }
     this.rightOffset = (this.width - anchorX) / this.spacing - 0.5 - last + idx;
     this.clamp(last);

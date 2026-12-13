@@ -4,7 +4,10 @@ import { lowerBound } from '../math/search.ts';
 import { decimalsFor, niceStep, PriceScale } from '../math/price-scale.ts';
 import { Series, type Tick } from '../data/series.ts';
 import { timeTicks, TimeScale, type TimeTick } from '../math/time-scale.ts';
-import { TIMEFRAMES, type Bar, type BarUpdate, type Gap, type Timeframe, type Trade, type TradeVerdict } from '../types.ts';
+import { alignTime, TIMEFRAMES, type Bar, type BarUpdate, type Gap, type Timeframe, type Trade, type TradeVerdict } from '../types.ts';
+
+/** How far ahead of `now` a timestamp may be (clock skew) before it is rejected. */
+export const FUTURE_TOLERANCE = 2 * 60_000;
 
 export interface ModelOptions {
   /** Base interval of history and live bars (ms). Default 1 minute. */
@@ -116,8 +119,11 @@ export class ChartModel {
   /** Volume pane on/off (it is also off automatically when the data has no volume). */
   showVolume = true;
 
+  private readonly maxBars: number;
+
   constructor(opts: ModelOptions = {}) {
-    this.series = new Series({ interval: opts.baseInterval ?? TIMEFRAMES['1m'], maxBars: opts.maxBars });
+    this.maxBars = opts.maxBars ?? 50_000;
+    this.series = new Series({ interval: opts.baseInterval ?? TIMEFRAMES['1m'], maxBars: this.maxBars });
     this.tf = opts.timeframe ?? '1m';
     this.view = new TimeframeView(this.series, Math.max(TIMEFRAMES[this.tf], this.series.interval));
     this.staleAfter = opts.staleAfter ?? 5000;
@@ -153,21 +159,32 @@ export class ChartModel {
     const wasFitted = this.time.isFitted(this.bars().length - 1);
     const n = this.series.mergeBars(bars, lastSeq);
     if (wasFitted && n > 0) this.time.fit(this.bars().length - 1);
-    for (const t of this.series.lastRevised) this.revised.set(t, now);
+    if (this.revisedFor > 0) for (const t of this.series.lastRevised) this.revised.set(t, now);
     this.syncAppend();
     return n;
   }
 
   applyTrade(tr: Trade, now: number): TradeVerdict {
+    // A trade from the future (clock skew, bad data) would become the newest bar forever.
+    if (tr.t > now + FUTURE_TOLERANCE) {
+      this.series.stats.invalid++;
+      return 'invalid';
+    }
     const v = this.series.applyTrade(tr);
-    if (v === 'applied' || v === 'late' || v === 'duplicate') this.lastEventAt = now;
+    // Only new data proves the feed is alive. Duplicates do not: a feed that only replays
+    // (e.g. a restarted server with reset sequence numbers) must show as stale.
+    if (v === 'applied' || v === 'late') this.lastEventAt = now;
     this.syncAppend();
     return v;
   }
 
   applyBar(u: BarUpdate, now: number): TradeVerdict {
+    if (u.t > now + FUTURE_TOLERANCE) {
+      this.series.stats.invalid++;
+      return 'invalid';
+    }
     const v = this.series.applyBar(u);
-    if (v === 'applied' || v === 'late' || v === 'duplicate') this.lastEventAt = now;
+    if (v === 'applied' || v === 'late') this.lastEventAt = now;
     this.syncAppend();
     return v;
   }
@@ -203,8 +220,12 @@ export class ChartModel {
     const rightT = r ? before[r.to].t : null;
     const following = this.time.following();
     const offset = this.time.rightOffset;
+    // Build the view first: if it throws, timeframe and view stay consistent.
+    const view = new TimeframeView(this.series, Math.max(TIMEFRAMES[tf], this.series.interval));
     this.tf = tf;
-    this.view = new TimeframeView(this.series, Math.max(TIMEFRAMES[tf], this.series.interval));
+    this.view = view;
+    // Keep the percent anchor on the bar that contains it at the new timeframe.
+    if (this.anchorT !== null) this.anchorT = alignTime(this.anchorT, this.view.interval);
     const after = this.bars();
     if (following || rightT === null) {
       this.time.rightOffset = Math.max(offset, 0);
@@ -260,7 +281,7 @@ export class ChartModel {
   }
 
   setAnchorTime(t: number | null): void {
-    this.anchorT = t;
+    this.anchorT = t === null ? null : alignTime(t, this.view.interval);
   }
 
   get anchorTime(): number | null {
@@ -269,6 +290,8 @@ export class ChartModel {
 
   /** Is the left edge of the data on screen (time to load older history)? */
   needsOlder(): boolean {
+    // At the memory cap, older history would be trimmed right away: stop asking.
+    if (this.series.length >= this.maxBars) return false;
     const r = this.time.visible(this.bars().length - 1);
     return !!r && r.from <= 2;
   }
@@ -285,7 +308,7 @@ export class ChartModel {
       candles: [], gaps: [], priceTicks: [], priceDecimals: 2, timeTicks: [], last: null,
       staleMs, stale: staleMs !== null && staleMs > this.staleAfter,
       lostUpdates: this.series.seqGaps().reduce((n, g) => n + g.to - g.from + 1, 0),
-      percent: this.anchorT !== null, anchor: null, crosshair: null, empty: !r,
+      percent: false, anchor: null, crosshair: null, empty: !r,
     };
     if (!r) return base;
 
@@ -293,6 +316,8 @@ export class ChartModel {
     const ai = this.anchorT === null ? -1 : lowerBound(bars, this.anchorT, (b) => b.t);
     const anchorBar = ai >= 0 && bars[ai]?.t === this.anchorT ? bars[ai] : undefined;
     this.price.anchor = anchorBar ? anchorBar.c : null;
+    // Percent mode only when the anchor bar exists (not, say, in a gap).
+    base.percent = !!anchorBar;
     this.price.fit(bars, r.from, r.to);
     let maxV = 0;
     for (let i = r.from; i <= r.to; i++) maxV = Math.max(maxV, bars[i].v);
@@ -377,7 +402,7 @@ export class ChartModel {
       hovered: copy(f.crosshair?.bar),
       gaps: r ? findGaps(bars, this.view.interval, r.from, r.to) : [],
       feed: { stale: f.stale, msSinceLastEvent: f.staleMs, lostUpdates: f.lostUpdates, confirmedSeq: stats.confirmedSeq },
-      percentAnchor: this.anchorT,
+      percentAnchor: f.percent ? this.anchorT : null,
       atLiveEdge: this.time.following(),
     };
   }
