@@ -3,7 +3,7 @@
 // repaired by an idempotent history backfill (mergeBars), so the chart never needs a reload.
 import { Value } from 'typebox/value';
 import type { Bar, Chart } from '../packages/chart/src/index.ts';
-import { HistoryResponseSchema, ServerMsgSchema, type BarDto, type SourceId, type SymbolName } from '../src/shared/feed.ts';
+import { HistoryResponseSchema, ServerMsgSchema, type BarDto, type ChaosAction, type ChaosState, type ClientMsg, type SourceId, type SymbolName } from '../src/shared/feed.ts';
 
 export type FeedStatus = 'connecting' | 'live' | 'reconnecting' | 'offline';
 
@@ -21,6 +21,8 @@ export class FeedClient {
   private generation = 0;
   private readonly off: (() => void)[] = [];
   invalidMessages = 0;
+  /** Faults requested for THIS connection; re-sent after every reconnect. */
+  private chaos: ChaosState = { duplicates: false, reorder: false, drop: false };
   backfills = 0;
   reconnects = 0;
   private readonly chart: Chart;
@@ -105,7 +107,8 @@ export class FeedClient {
     let opened = false;
     ws.onopen = () => {
       opened = true;
-      ws.send(JSON.stringify({ type: 'subscribe', source: this.source, symbol: this.symbol }));
+      this.post({ type: 'chaos', ...this.chaos });
+      this.post({ type: 'subscribe', source: this.source, symbol: this.symbol });
     };
     ws.onmessage = (e: MessageEvent<string>) => {
       let m: unknown;
@@ -155,6 +158,19 @@ export class FeedClient {
       this.retry++;
       this.retryTimer = setTimeout(() => this.connect(gen), delay);
     };
+  }
+
+  private post(m: ClientMsg): void {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m));
+  }
+
+  setChaos(c: ChaosState): void {
+    this.chaos = { ...c };
+    this.post({ type: 'chaos', ...this.chaos });
+  }
+
+  action(a: ChaosAction): void {
+    this.post({ type: 'action', action: a });
   }
 
   private closeSocket(): void {

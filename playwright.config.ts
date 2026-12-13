@@ -12,7 +12,7 @@ export default defineConfig({
   use: { baseURL: url },
   webServer: [
     // No API key in tests: e2e runs on the simulation and never spends real credits.
-    { command: 'node src/server/feed/main.ts', url: 'http://127.0.0.1:8787/api/chaos', reuseExistingServer: false, env: { TWELVEDATA_API_KEY: '' } },
+    { command: 'node src/server/feed/main.ts', url: 'http://127.0.0.1:8787/api/sources', reuseExistingServer: false, env: { TWELVEDATA_API_KEY: '' } },
     { command: 'vite preview demo --host 127.0.0.1 --port 4173 --strictPort', url, reuseExistingServer: false },
   ],
 });

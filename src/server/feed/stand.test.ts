@@ -78,17 +78,47 @@ describe('demo stand', () => {
     c.ws.close();
   });
 
-  it('duplicates trades when the fault is on', async () => {
-    const { http, ws: url } = await start();
-    await fetch(`${http}/api/chaos`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ duplicates: true, reorder: false, drop: false }) });
+  it('faults are per connection: one client\'s duplicates never reach another', async () => {
+    const { ws: url } = await start();
+    const a = connect(url);
+    const b = connect(url);
+    await Promise.all([a.open, b.open]);
+    a.ws.send(JSON.stringify({ type: 'chaos', duplicates: true, reorder: false, drop: false }));
+    for (const c of [a, b]) c.ws.send(JSON.stringify({ type: 'subscribe', source: 'sim', symbol: 'KITE' }));
+    const seqs = (c: typeof a) => c.msgs.flatMap((m) => (m.type === 'trade' ? [m.seq] : []));
+    await until(() => new Set(seqs(a)).size < seqs(a).length);
+    await until(() => seqs(b).length >= 30);
+    expect(new Set(seqs(b)).size).toBe(seqs(b).length);
+    a.ws.close();
+    b.ws.close();
+  });
+
+  it('"disconnect" drops only the asking connection; actions are rate limited', async () => {
+    const { ws: url } = await start();
+    const a = connect(url);
+    const b = connect(url);
+    await Promise.all([a.open, b.open]);
+    b.ws.send(JSON.stringify({ type: 'action', action: 'silence', requestId: 'x1' }));
+    b.ws.send(JSON.stringify({ type: 'action', action: 'silence', requestId: 'x2' }));
+    await until(() => b.msgs.some((m) => m.type === 'error'));
+    expect(b.msgs.find((m) => m.type === 'error')).toMatchObject({ code: 'rate_limited', requestId: 'x2' });
+    a.ws.send(JSON.stringify({ type: 'action', action: 'disconnect' }));
+    expect(await a.closed).toBe(1006);
+    expect(b.ws.readyState).toBe(WebSocket.OPEN);
+    b.ws.close();
+  });
+
+  it('refuses connections over the limit with 1013', async () => {
+    app = await buildStand({ tickMs: 60_000, maxClients: 2, live: { apiKey: undefined } });
+    const http = await app.listen({ host: '127.0.0.1', port: 0 });
+    const url = http.replace('http', 'ws') + '/ws';
+    const a = connect(url);
+    const b = connect(url);
+    await Promise.all([a.open, b.open]);
     const c = connect(url);
-    await c.open;
-    c.ws.send(JSON.stringify({ type: 'subscribe', source: 'sim', symbol: 'KITE' }));
-    await until(() => {
-      const seqs = c.msgs.flatMap((m) => (m.type === 'trade' ? [m.seq] : []));
-      return new Set(seqs).size < seqs.length;
-    });
-    c.ws.close();
+    expect(await c.closed).toBe(1013);
+    a.ws.close();
+    b.ws.close();
   });
 
   it('WebSocket policy: schema errors, then 1008 on the third', async () => {

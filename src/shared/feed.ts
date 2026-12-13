@@ -102,18 +102,8 @@ export const WsErrorMsgSchema = Type.Object(
 export const ServerMsgSchema = Type.Union([TradeMsgSchema, HeartbeatMsgSchema, CorrectionMsgSchema, SubscribedMsgSchema, WsErrorMsgSchema]);
 export type ServerMsg = Static<typeof ServerMsgSchema>;
 
-export const ClientMsgSchema = Type.Object(
-  {
-    type: Type.Literal('subscribe'),
-    source: SourceSchema,
-    symbol: SymbolSchema,
-    requestId: Type.Optional(Type.String({ maxLength: 64 })),
-  },
-  { additionalProperties: false },
-);
-export type ClientMsg = Static<typeof ClientMsgSchema>;
 
-/** Fault injection for the demo stand. Toggles stay on until switched off. */
+/** Fault injection toggles for one connection. They stay on until switched off. */
 export const ChaosStateSchema = Type.Object(
   {
     duplicates: Type.Boolean(),
@@ -125,10 +115,31 @@ export const ChaosStateSchema = Type.Object(
 export type ChaosState = Static<typeof ChaosStateSchema>;
 
 export const CHAOS_ACTIONS = ['disconnect', 'silence', 'halt', 'correction'] as const;
-export const ChaosActionSchema = Type.Object(
-  {
-    action: Type.Union([Type.Literal('disconnect'), Type.Literal('silence'), Type.Literal('halt'), Type.Literal('correction')]),
-  },
-  { additionalProperties: false },
-);
-export type ChaosAction = Static<typeof ChaosActionSchema>['action'];
+export type ChaosAction = (typeof CHAOS_ACTIONS)[number];
+
+const RequestId = () => Type.Optional(Type.String({ maxLength: 64 }));
+
+/**
+ * Client -> stand messages. Fault controls travel on the same socket, so they only
+ * ever affect that one connection (a public demo must not let one visitor break the
+ * stream for everyone).
+ */
+export const ClientMsgSchema = Type.Union([
+  Type.Object(
+    { type: Type.Literal('subscribe'), source: SourceSchema, symbol: SymbolSchema, requestId: RequestId() },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    { type: Type.Literal('chaos'), duplicates: Type.Boolean(), reorder: Type.Boolean(), drop: Type.Boolean(), requestId: RequestId() },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      type: Type.Literal('action'),
+      action: Type.Union([Type.Literal('disconnect'), Type.Literal('silence'), Type.Literal('halt'), Type.Literal('correction')]),
+      requestId: RequestId(),
+    },
+    { additionalProperties: false },
+  ),
+]);
+export type ClientMsg = Static<typeof ClientMsgSchema>;

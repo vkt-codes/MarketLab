@@ -146,23 +146,19 @@ function renderPct() {
 }
 $('now').addEventListener('click', () => chart.scrollToRealtime());
 
-// Fault panel.
+// Fault panel: faults apply to this browser's connection only.
 const chaos: ChaosState = { duplicates: false, reorder: false, drop: false };
 for (const k of Object.keys(chaos) as (keyof ChaosState)[]) {
   const box = $<HTMLInputElement>(k);
+  box.checked = false;
   box.addEventListener('change', () => {
     chaos[k] = box.checked;
-    void fetch('/api/chaos', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(chaos) });
+    feed.setChaos(chaos);
   });
 }
 for (const b of document.querySelectorAll<HTMLButtonElement>('[data-action]')) {
-  b.addEventListener('click', () => {
-    const action = b.dataset.action as ChaosAction;
-    void fetch('/api/chaos/action', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action }) });
-  });
+  b.addEventListener('click', () => feed.action(b.dataset.action as ChaosAction));
 }
-// Start from a clean stand (another tab may have left faults on).
-void fetch('/api/chaos', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(chaos) });
 
 function renderCounters() {
   const s = chart.stats();

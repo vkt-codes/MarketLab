@@ -2,16 +2,14 @@
 // contract. History over HTTP, trades over WebSocket, and a fault panel that sits
 // between the stand and the browser, so faults work on both sources.
 import swagger from '@fastify/swagger';
-import { Type } from 'typebox';
 import { Value } from 'typebox/value';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 import {
-  ChaosActionSchema,
-  ChaosStateSchema,
   ClientMsgSchema,
   HistoryQuerySchema,
   HistoryResponseSchema,
   SourcesResponseSchema,
+  type ChaosAction,
   type ChaosState,
   type ServerMsg,
   type SourceId,
@@ -33,6 +31,8 @@ export interface StandOptions {
   now?: () => number;
   random?: () => number;
   live?: Partial<TwelveDataOptions>;
+  /** Max simultaneous browser connections (public demo protection). */
+  maxClients?: number;
 }
 
 interface Client {
@@ -42,6 +42,10 @@ interface Client {
   invalid: number[];
   /** Held back while "reorder" is on, released shuffled. */
   held: ServerMsg[];
+  /** Faults are per connection: one visitor never breaks the stream for others. */
+  chaos: ChaosState;
+  silentUntil: number;
+  lastActionAt: number;
 }
 
 export async function buildStand(opts: StandOptions = {}) {
@@ -55,9 +59,8 @@ export async function buildStand(opts: StandOptions = {}) {
     ...opts.live,
   });
   const sources: Record<SourceId, FeedSource> = { live, sim };
-  const chaos: ChaosState = { duplicates: false, reorder: false, drop: false };
-  let silentUntil = 0;
   const clients = new Set<Client>();
+  const maxClients = opts.maxClients ?? 200;
 
   const app = createApp();
   await app.register(swagger, { openapi: { info: { title: 'MarketLab demo stand', version: '1.0.0' } } });
@@ -88,43 +91,6 @@ export async function buildStand(opts: StandOptions = {}) {
     return { source, symbol, ...slice };
   });
 
-  app.get('/api/chaos', {
-    schema: { querystring: NoQuery(), response: { 200: ChaosStateSchema } },
-  }, () => chaos);
-
-  app.put('/api/chaos', {
-    schema: { querystring: NoQuery(), body: ChaosStateSchema, response: { 200: ChaosStateSchema } },
-  }, (req) => {
-    Object.assign(chaos, req.body);
-    if (!chaos.reorder) for (const c of clients) flush(c);
-    return chaos;
-  });
-
-  app.post('/api/chaos/action', {
-    schema: {
-      querystring: NoQuery(),
-      body: ChaosActionSchema,
-      response: { 200: Type.Object({ ok: Type.Boolean() }, { additionalProperties: false }) },
-    },
-  }, (req) => {
-    switch (req.body.action) {
-      case 'disconnect':
-        for (const c of clients) c.socket.terminate();
-        break;
-      case 'silence':
-        // The source keeps going; the socket goes quiet, then resumes with a seq jump.
-        silentUntil = now() + 8000;
-        break;
-      case 'halt':
-        sim.halt(2 * 60_000 + 5000);
-        break;
-      case 'correction':
-        sim.correct();
-        break;
-    }
-    return { ok: true };
-  });
-
   const wss = new WebSocketServer({ noServer: true, maxPayload: WS_LIMITS.maxMessageBytes });
   app.server.on('upgrade', (req, socket, head) => {
     if (new URL(req.url ?? '/', 'http://x').pathname !== '/ws') {
@@ -151,7 +117,8 @@ export async function buildStand(opts: StandOptions = {}) {
   /** Outgoing pipeline with the enabled faults applied to live trades. */
   function send(c: Client, m: ServerMsg) {
     if (m.type === 'trade') {
-      if (now() < silentUntil) return;
+      const chaos = c.chaos;
+      if (now() < c.silentUntil) return;
       if (chaos.drop && rnd() < 0.15) return;
       if (chaos.reorder) {
         c.held.push(m);
@@ -164,6 +131,25 @@ export async function buildStand(opts: StandOptions = {}) {
       return;
     }
     raw(c, m);
+  }
+
+  function act(c: Client, action: ChaosAction) {
+    switch (action) {
+      case 'disconnect':
+        c.socket.terminate();
+        break;
+      case 'silence':
+        // The source keeps going; this socket goes quiet, then resumes with a seq jump.
+        c.silentUntil = now() + 8000;
+        break;
+      case 'halt':
+        // Sim-only and shared: there is one synthetic market.
+        sim.halt(2 * 60_000 + 5000);
+        break;
+      case 'correction':
+        sim.correct();
+        break;
+    }
   }
 
   // Fan-out: one upstream stream per source, delivered to every subscribed client.
@@ -182,7 +168,14 @@ export async function buildStand(opts: StandOptions = {}) {
     raw(c, { type: 'error', code, message, requestId });
 
   wss.on('connection', (socket) => {
-    const c: Client = { socket, source: null, symbol: null, invalid: [], held: [] };
+    if (clients.size >= maxClients) {
+      socket.close(1013, 'too many connections, try again later');
+      return;
+    }
+    const c: Client = {
+      socket, source: null, symbol: null, invalid: [], held: [],
+      chaos: { duplicates: false, reorder: false, drop: false }, silentUntil: 0, lastActionAt: 0,
+    };
     clients.add(c);
     // Without an error listener a protocol violation would crash the process.
     socket.on('error', () => socket.terminate());
@@ -213,6 +206,22 @@ export async function buildStand(opts: StandOptions = {}) {
         error(c, 'invalid_message', 'message does not match the schema', rid);
         return;
       }
+      if (msg.type === 'chaos') {
+        c.chaos = { duplicates: msg.duplicates, reorder: msg.reorder, drop: msg.drop };
+        if (!c.chaos.reorder) flush(c);
+        return;
+      }
+      if (msg.type === 'action') {
+        const t = now();
+        // At most one action per second per connection.
+        if (t - c.lastActionAt < 1000) {
+          error(c, 'rate_limited', 'one action per second', rid);
+          return;
+        }
+        c.lastActionAt = t;
+        act(c, msg.action);
+        return;
+      }
       const src = sources[msg.source];
       const reason = src.unavailableReason();
       if (reason || !src.symbols.includes(msg.symbol)) {
@@ -229,8 +238,7 @@ export async function buildStand(opts: StandOptions = {}) {
   // Heartbeats only while the source itself is alive: a dead upstream must look stale.
   const hb = setInterval(() => {
     const t = now();
-    if (t < silentUntil) return;
-    for (const c of clients) if (c.source && sources[c.source].alive(t)) raw(c, { type: 'hb', t });
+    for (const c of clients) if (c.source && t >= c.silentUntil && sources[c.source].alive(t)) raw(c, { type: 'hb', t });
   }, opts.heartbeatMs ?? 1000);
 
   sim.start();
