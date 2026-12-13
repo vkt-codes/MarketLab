@@ -36,6 +36,10 @@ chart.destroy();                         // removes every listener, timer, frame
 
 A plain `<script>` works too: see [demo/embed.html](demo/embed.html).
 
+## Known limitations
+
+- **Browsers with their own dark mode.** Samsung Internet's dark mode repaints page colours on its own, so the page can stay dark while the chart follows the chosen theme. Turn the browser's dark mode off to use the theme switch. Details: [decisions.md](docs/decisions.md), D17.
+
 ## Read more
 
 - [docs/decisions.md](docs/decisions.md): every significant decision, what we rejected and why, and what did not work the first time.

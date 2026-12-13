@@ -126,7 +126,11 @@ Alt+click a bar, or use the button, to rescale the axis to percent change from t
   - **Now** (feedback from testing on a real phone): a long press pins the crosshair. After lifting, dragging moves it and does not scroll the page; a short tap removes it.
   - **Tested** with real touch pointer events in e2e.
 - **Claiming our gestures.** Chrome on Android honoured `touch-action: pan-y`, but in Samsung Internet a pinch zoomed the whole page. Some browsers (Samsung Internet with forced zoom, iOS Safari) do not fully honour `touch-action`. So the chart also calls `preventDefault` on two-finger touch moves, on moves while the crosshair is pinned, and on iOS gesture events. A one-finger vertical swipe stays with the page.
-- **Theme in browsers with their own dark mode.** An explicit Light or Dark choice sets `<meta name="color-scheme" content="only light|dark">`, so a browser's forced dark mode leaves the page alone. Samsung Internet showed a dark page around a light chart. Whether this meta fully fixes it there still needs confirmation on the device.
+- **Theme in browsers with their own dark mode (known limitation).**
+  - **Symptom.** With Samsung Internet's own dark mode on, the page stays dark whatever theme is chosen, while the canvas chart follows the choice.
+  - **Why.** The browser repaints the page's colours itself; the page's CSS and scripts do not see it.
+  - **What we tried.** An explicit choice sets `<meta name="color-scheme" content="only light|dark">`, applied before the first paint. That is the standard opt-out, and it was not enough on the device. A forced reload after each change was also tried and rejected: it disrupts the user for an unconfirmed gain.
+  - **Workaround.** Turn off the browser's dark mode, and the theme switch works as designed.
 
 ## Proving "no memory leaks"
 
