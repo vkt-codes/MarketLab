@@ -51,7 +51,8 @@ export class FeedClient {
 
   async start(attempt = 0): Promise<void> {
     const gen = ++this.generation;
-    this.onStatus(attempt === 0 ? 'connecting' : 'reconnecting');
+    // Monotonic: connecting -> reconnecting -> offline, no flapping between the last two.
+    this.onStatus(attempt === 0 ? 'connecting' : attempt > 3 ? 'offline' : 'reconnecting');
     const h = await this.history({ limit: 1500 });
     if (gen !== this.generation) return;
     if (!h) {

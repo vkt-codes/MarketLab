@@ -136,6 +136,13 @@ export async function buildStand(opts: StandOptions = {}) {
       socket.destroy();
       return;
     }
+    // Over capacity: refuse at the HTTP level, before a WebSocket exists. (Closing an accepted
+    // socket left a window where a malformed frame raised an unhandled error and crashed us.)
+    if (clients.size >= maxClients) {
+      socket.write('HTTP/1.1 503 Service Unavailable\r\nRetry-After: 10\r\n\r\n');
+      socket.destroy();
+      return;
+    }
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws));
   });
 
@@ -229,6 +236,8 @@ export async function buildStand(opts: StandOptions = {}) {
     raw(c, { type: 'error', code, message, requestId });
 
   wss.on('connection', (socket) => {
+    // Error listener first, before anything can make the socket emit.
+    socket.on('error', () => socket.terminate());
     if (clients.size >= maxClients) {
       socket.close(1013, 'too many connections, try again later');
       return;
@@ -239,8 +248,6 @@ export async function buildStand(opts: StandOptions = {}) {
       windowStart: 0, inWindow: 0,
     };
     clients.add(c);
-    // Without an error listener a protocol violation would crash the process.
-    socket.on('error', () => socket.terminate());
     socket.on('close', () => clients.delete(c));
     socket.on('message', (data: RawData, isBinary: boolean) => {
       // Flood guard: a fixed one-second window per connection.

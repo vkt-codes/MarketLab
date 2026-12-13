@@ -97,6 +97,16 @@ test('touch: a long press pins the crosshair after lifting; a short tap removes 
     }, [x, y, dx, holdMs] as const);
 
   expect(await overlayInk()).toBe(0);
+  // A long press on the time axis (below the plot) pins nothing: no invisible sticky state.
+  await page.evaluate(async ([px, py]) => {
+    const el = document.querySelector('#chart [role="img"]')!;
+    const ev = (type: string) => new PointerEvent(type, { pointerId: 4, pointerType: 'touch', clientX: px, clientY: py, bubbles: true, isPrimary: true });
+    el.dispatchEvent(ev('pointerdown'));
+    await new Promise((r) => setTimeout(r, 450));
+    el.dispatchEvent(ev('pointerup'));
+  }, [x, box.y + box.height - 12] as const);
+  await page.waitForTimeout(150);
+  expect(await overlayInk()).toBe(0);
   await touch(0, 450); // long press, then lift
   await page.waitForTimeout(200);
   expect(await overlayInk()).toBeGreaterThan(0); // still shown after lifting

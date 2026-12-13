@@ -41,7 +41,7 @@ Without a bundler, use a plain `<script>` (global `MarketLabChart`), see [demo/e
 - a sandboxed cross-origin iframe;
 - a WebView without `ResizeObserver` (manual `resize()`);
 - `destroy()` after the host already removed the container;
-- touch pinch, swipe and long-press on a phone viewport. TypeScript declarations ship with the package; every build type-checks a throwaway consumer project against them.
+- touch pinch, swipe and long-press on a phone viewport (synthetic touch pointer events in Playwright; see Known limitations). TypeScript declarations ship with the package; every build type-checks a throwaway consumer project against them.
 
 ### API reference
 
@@ -58,7 +58,7 @@ Times are UTC epoch milliseconds. Prices and sizes are numbers; the library only
 | `theme` | `'light'` | `'light' \| 'dark'` or a full `Theme` object |
 | `locale`, `dir`, `timeZone` | `'en'`, `'ltr'`, viewer's | number and date formats; `'rtl'` mirrors the legend and badges |
 | `labels` | English | every text drawn on the canvas (`Labels`) |
-| `staleAfterSec` | `5` | seconds without events before "No updates for Ns" |
+| `staleAfterSec` | `5` | seconds without live events (counted from `setHistory`) before "No updates for Ns"; `Infinity` for a static chart |
 | `autoSize` | `true` | follow the container size; `false` means you call `resize()` |
 | `ariaLabel` | `'Price chart'` | accessible name |
 
@@ -81,7 +81,7 @@ Times are UTC epoch milliseconds. Prices and sizes are numbers; the library only
 | `setPercentAnchor(t \| null)` | Percent scale from the bar at `t` (Alt+click does the same). |
 | `scrollToRealtime()` | Back to the live edge. |
 | `resize(width, height)` | Manual size when `autoSize: false`. |
-| `setOptions({ theme?, locale?, dir?, labels?, timeZone? })` | Change presentation at runtime. |
+| `setOptions({ theme?, locale?, dir?, labels?, timeZone?, ariaLabel? })` | Change presentation at runtime. An invalid locale or time zone throws and changes nothing. |
 
 **Inspect and integrate**
 
@@ -93,16 +93,16 @@ Times are UTC epoch milliseconds. Prices and sizes are numbers; the library only
 | `on('crosshair', fn)` | `{ bar, price }` under the pointer, or `null`. |
 | `on('seqGap', fn)` | Lost live messages: backfill with `mergeBars`. |
 | `on('needOlder', fn)` | `{ before }`: the oldest bar is on screen; load older history with `mergeBars`. |
-| `on('timeframe' \| 'anchor', fn)` | The user changed them. |
-| `destroy()` | Removes every listener, timer, animation frame, observer and DOM node. Any later call throws `chart is destroyed`. |
+| `on('timeframe' \| 'anchor', fn)` | The timeframe or the anchor changed (by the user or an API call); not fired when nothing changed. |
+| `destroy()` | Removes every listener, timer, animation frame, observer and DOM node. Any later method call throws `chart is destroyed`, except `destroy()` itself (a no-op) and unsubscribe functions returned earlier by `on()`. |
 
 `on()` returns an unsubscribe function.
 
 **Input**
 
-- **Mouse.** Drag to pan, wheel to zoom at the cursor, double-click to return to now, Alt+click for the percent anchor.
-- **Touch.** Swipe horizontally to pan, pinch to zoom, long-press to pin the crosshair (tap to remove). A vertical swipe scrolls the page.
-- **Keyboard.** Arrow keys pan, `+` and `-` zoom, `End` returns to now.
+- **Mouse.** Drag to pan, wheel to zoom at the cursor (at a zoom limit the page scrolls instead), double-click to return to now, Alt+click or Shift+click to set or clear the percent anchor.
+- **Touch.** Swipe horizontally to pan, pinch to zoom, long-press on the plot to pin the crosshair (tap to remove). A vertical swipe scrolls the page.
+- **Keyboard** (the chart is focusable). Arrow keys pan, `+` and `-` zoom, `End` returns to now, `Escape` unpins the crosshair and returns to now. Ctrl/Cmd combinations are left to the browser (page zoom).
 
 ### One series, on purpose
 
@@ -145,11 +145,11 @@ The chart draws one price series (as candles, a line or an area) plus volume. Se
 ## Known limitations
 
 - **No trading-session calendar.** A missing interval is any expected bar that is absent. For 24/7 crypto that is exactly what you want. For stocks, nights, weekends and holidays would show as gaps, because the chart does not know exchange hours. A minute with no trades also shows as a gap.
-- **The wheel zooms the chart** while the pointer is over it, until a zoom limit, where the page scrolls again. Shift+click works like Alt+click (percent anchor).
 - **Each chart runs a 1-second timer** to refresh the "No updates" badge. Dozens of charts on one page would each run their own.
 
-- **Browsers with their own dark mode.** Samsung Internet's dark mode repaints page colours on its own, so the page can stay dark while the chart follows the chosen theme. Turn the browser's dark mode off to use the theme switch. Details: [decisions.md](docs/decisions.md), D17.
+- **Browsers with their own dark mode.** Samsung Internet's dark mode repaints page colours on its own, so the page can stay dark while the chart follows the chosen theme. Turn the browser's dark mode off to use the theme switch. Details: [decisions.md](docs/decisions.md), "Demo app notes".
 
+- **Touch is tested with synthetic events.** The e2e tests dispatch touch pointer events in an emulated phone viewport, which proves the gesture logic but not how a real browser hands gestures over (for example, whether it zooms the page first). Real-device checks were done by hand on Android (Chrome, Samsung Internet).
 - **iOS / Safari (WebKit) is not tested.** All automated tests run in Chromium (desktop and an emulated Android phone), and a real Android phone was checked by hand. The library uses only standard APIs that Safari supports: Canvas 2D, Pointer Events, ResizeObserver (with a manual fallback) and Intl. It also blocks iOS page-zoom gestures over the chart. So we expect it to work on iPhone and iPad, but that is an expectation, not a verified result.
 
 ## Read more

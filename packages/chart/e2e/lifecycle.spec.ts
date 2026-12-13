@@ -232,3 +232,29 @@ test('resizing never shows a blank frame', async ({ page }) => {
   });
   expect(blank).toBe(0);
 });
+
+test('two charts synced through the anchor event do not recurse', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/embed.html');
+  await expect(page.locator('#c canvas')).toHaveCount(2);
+  const r = await page.evaluate(() => {
+    type C = { setHistory(b: object[], o?: object): void; setPercentAnchor(t: number | null): void; on(e: string, f: (v: unknown) => void): () => void };
+    const api = (window as unknown as { MarketLabChart: { createChart(el: HTMLElement, o?: object): C } }).MarketLabChart;
+    const a = (window as unknown as { __chart: C }).__chart;
+    const el = document.createElement('div');
+    el.style.cssText = 'width:400px;height:200px';
+    document.body.appendChild(el);
+    const b = api.createChart(el, { staleAfterSec: Infinity });
+    const MIN = 60000;
+    const t0 = Math.floor(Date.now() / MIN) * MIN - 200 * MIN;
+    b.setHistory(Array.from({ length: 200 }, (_, i) => ({ t: t0 + i * MIN, o: 1, h: 2, l: 0.5, c: 1.5, v: 1 })));
+    let events = 0;
+    a.on('anchor', (t) => { events++; b.setPercentAnchor(t as number | null); });
+    b.on('anchor', (t) => { events++; a.setPercentAnchor(t as number | null); });
+    a.setPercentAnchor(t0 + 50 * MIN);
+    return events;
+  });
+  expect(r).toBe(2); // a -> b, then b's echo stops because nothing changed
+  expect(errors).toEqual([]);
+});

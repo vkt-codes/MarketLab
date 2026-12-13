@@ -95,10 +95,10 @@ export function attachInput(el: HTMLElement, h: InputHandlers, signal: AbortSign
     timer = setTimeout(() => {
       timer = undefined;
       if (mode !== 'pending') return;
-      mode = 'cross';
       pressedLong = true;
-      sticky = true;
-      h.hover(last);
+      // Pin only if the press is on the plot; on an axis there is no crosshair to pin.
+      sticky = h.hover(last);
+      mode = sticky ? 'cross' : 'none';
     }, LONG_PRESS_MS);
   }, opts);
 
@@ -158,7 +158,11 @@ export function attachInput(el: HTMLElement, h: InputHandlers, signal: AbortSign
       if (!sticky) h.hover(null);
       return;
     }
-    if (pressedLong) return; // the long press just pinned the crosshair: keep it
+    if (pressedLong) {
+      // The long press pinned the crosshair: keep it, unless the finger ended off the plot.
+      if (sticky && !h.hover(p)) unpin();
+      return;
+    }
     if (wasCross && sticky) {
       // A short tap on a pinned crosshair removes it; a drag leaves it where it was dropped,
       // unless it was dropped outside the plot (on an axis): then it is unpinned too,

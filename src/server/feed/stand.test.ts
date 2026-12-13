@@ -128,8 +128,10 @@ describe('demo stand', () => {
     const a = connect(url);
     const b = connect(url);
     await Promise.all([a.open, b.open]);
-    const c = connect(url);
-    expect(await c.closed).toBe(1013);
+    // Refused before the WebSocket exists (HTTP 503), so no socket can misbehave meanwhile.
+    const c = new WebSocket(url);
+    const status = await new Promise<number>((r) => c.on('unexpected-response', (_req, res) => r(res.statusCode ?? 0)));
+    expect(status).toBe(503);
     a.ws.close();
     b.ws.close();
   });

@@ -505,10 +505,10 @@ describe('ChartModel (platform-free, no DOM)', () => {
     const m = model(600);
     m.pan(2000);
     const before = m.frame(T0);
-    const rightT = m.bars()[Math.round(m.time.index(before.plot.w, m.bars().length - 1) - 0.5)].t;
+    const rightT = m.bars()[Math.min(m.bars().length - 1, Math.round(m.time.index(before.plot.w, m.bars().length - 1)))].t;
     m.setTimeframe('5m');
     const after = m.frame(T0);
-    const rightT2 = m.bars()[Math.round(m.time.index(after.plot.w, m.bars().length - 1) - 0.5)].t;
+    const rightT2 = m.bars()[Math.min(m.bars().length - 1, Math.round(m.time.index(after.plot.w, m.bars().length - 1)))].t;
     expect(Math.abs(rightT2 - rightT)).toBeLessThanOrEqual(5 * MINUTE);
   });
 });
@@ -562,7 +562,7 @@ describe('Review fixes (independent review, 2026-12-13)', () => {
     m.setLayout({ width: 800, height: 400, axisRight: 60, axisBottom: 28 });
     m.setHistory(mk(T0, 10), 0);
     m.mergeBars([{ ...mk(T0, 1)[0], c: 90, l: 89 }], undefined, T0);
-    expect(m.animating()).toBe(false);
+    expect(m.animating(T0)).toBe(false);
   });
 
   it('lost-seq memory stays bounded under big jumps', () => {
@@ -612,5 +612,60 @@ describe('Review fixes (independent review, 2026-12-13)', () => {
     m.setHistory(mk(T0, 100), 0);
     m.setTimeframe('1h'); // everything on screen, left edge visible
     expect(m.needsOlder()).toBe(false);
+  });
+});
+
+describe('Review round 2 fixes', () => {
+  const mk = (from: number, n: number) => Array.from({ length: n }, (_, i) => ({ t: from + i * MINUTE, o: 100, h: 101, l: 99, c: 100.5, v: 1 }));
+  const model = () => {
+    const m = new ChartModel({ staleAfter: 5000 });
+    m.setLayout({ width: 800, height: 400, axisRight: 60, axisBottom: 28 });
+    return m;
+  };
+
+  it('pointer on the left half of a bar picks that bar, not its neighbour', () => {
+    const m = model();
+    m.setHistory(mk(T0, 200), 0);
+    const f = m.frame(T0);
+    const c = f.candles[f.candles.length - 5];
+    m.setPointer({ x: c.x - f.spacing * 0.4, y: 100 }); // left half
+    const left = m.frame(T0).crosshair!.bar!.t;
+    m.setPointer({ x: c.x + f.spacing * 0.4, y: 100 }); // right half
+    const right = m.frame(T0).crosshair!.bar!.t;
+    expect(left).toBe(right);
+  });
+
+  it('a correction followed by an empty history does not animate forever', () => {
+    const m = model();
+    m.setHistory(mk(T0, 10), 0);
+    m.mergeBars([{ ...mk(T0, 1)[0], c: 90, l: 89 }], undefined, T0);
+    m.setHistory([], 0);
+    expect(m.animating(T0)).toBe(false);
+  });
+
+  it('with no live event at all after history, the feed shows as stale', () => {
+    const m = model();
+    m.setHistory(mk(T0, 10), 0, T0);
+    expect(m.frame(T0 + 1000).stale).toBe(false);
+    expect(m.frame(T0 + 6000).stale).toBe(true);
+  });
+
+  it('a narrower plot (phone rotated) lowers the bar spacing to the new maximum', () => {
+    const m = model();
+    m.setLayout({ width: 1280, height: 400, axisRight: 60, axisBottom: 28 });
+    m.setHistory(mk(T0, 5), 0);
+    for (let i = 0; i < 20; i++) m.zoom(1.5, 600);
+    m.setLayout({ width: 412, height: 400, axisRight: 60, axisBottom: 28 });
+    expect(m.time.spacing).toBeLessThanOrEqual((412 - 60) / 3 + 1e-9);
+    const before = m.time.spacing;
+    m.zoom(1.5, 100);
+    expect(m.time.spacing).toBeGreaterThanOrEqual(before - 1e-9); // zoom in never zooms out
+  });
+
+  it('an anchor bar with price 0 does not switch to percent mode', () => {
+    const m = model();
+    m.setHistory([...mk(T0, 5), { t: T0 + 5 * MINUTE, o: 0, h: 0, l: 0, c: 0, v: 1 }], 0);
+    m.setAnchorTime(T0 + 5 * MINUTE);
+    expect(m.frame(T0).percent).toBe(false);
   });
 });

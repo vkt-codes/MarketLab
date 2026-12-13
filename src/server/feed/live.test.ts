@@ -189,6 +189,9 @@ describe('Twelve Data adapter resilience (independent review)', () => {
     await until(() => fake!.upstream.subscribed.length === 1, 5000);
     const sources = await (await fetch(`${http}/api/sources`)).json() as { id: string; available: boolean }[];
     expect(sources.find((s) => s.id === 'live')?.available).toBe(true);
+    // The symbol whose first request failed got its history on the retry.
+    const h = await (await fetch(`${http}/api/history?source=live&symbol=BTC/USD`)).json() as { bars: unknown[] };
+    expect(h.bars.length).toBeGreaterThan(0);
   });
 
   it('an upstream that accepts and drops at once is not hammered (backoff grows)', async () => {

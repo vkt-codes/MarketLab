@@ -46,7 +46,7 @@ IDs follow the order in which decisions were made; sections group them by topic.
 | A. Data-trust layer (gaps, stale, lost, corrected) | LWC gap option open since 2021 (#699); no feed-age indicator found in LWC or TradingView | model tests; checklist e2e finds the 12-minute halt |
 | B. Price path inside a candle | not built into TradingView or LWC; workarounds need a lower timeframe | model test; visible in the demo on 15m and above |
 | C. Percent from any bar | LWC and TradingView anchor percent at the first visible bar only | model test; e2e on desktop (Alt+click) and touch (long-press + button) |
-| Touch: pan, pinch, pinned crosshair | brief: touch and mobile; LWC took several releases to get touch right | e2e with touch pointer events, checked by disabling pinch |
+| Touch: pan, pinch, pinned crosshair | brief: touch and mobile; LWC took several releases to get touch right | e2e with synthetic touch pointer events (checked by disabling pinch); by hand on an Android phone |
 | `setSeries` (candles, line, area, volume) | brief: "setting series" | e2e from a plain script; visual check |
 | `describe()` | a canvas is opaque to agents, tests and assistive tech | unit tests (values, empty chart, no internal references); e2e |
 | `destroy()` that leaves nothing | brief: clean up every listener, loop and timer | CDP leak tests, checked with a planted leak |
@@ -102,7 +102,7 @@ IDs follow the order in which decisions were made; sections group them by topic.
 
 ### D4. Timeframes are aggregated in the core from 1-minute bars
 
-- **Choice.** The core stores one base series, and 5m/15m/1h are views over it, rebuilt incrementally from the earliest changed bucket.
+- **Choice.** The core stores one base series, and 5m, 15m, 1h, 4h and 1d are views over it, rebuilt incrementally from the earliest changed bucket.
 - **Why.**
   - Switching timeframe cannot show inconsistent candles, because there is one source of truth.
   - A live tick updates one place.
@@ -265,7 +265,7 @@ Both give the same verdicts.
 - **Pinned crosshair.**
   - **Before:** a long press showed the crosshair only while the finger was down, which makes reading values awkward.
   - **Now** (feedback from testing on a real phone): a long press pins the crosshair. After lifting, dragging moves it and does not scroll the page; a short tap removes it.
-  - **Tested** with real touch pointer events in e2e.
+  - **Tested** in e2e with synthetic touch pointer events in an emulated phone viewport (the gesture logic, not the browser's own gesture handling), and by hand on an Android phone.
 - **Claiming our gestures.** Chrome on Android honoured `touch-action: pan-y`, but in Samsung Internet a pinch zoomed the whole page. Some browsers (Samsung Internet with forced zoom, iOS Safari) do not fully honour `touch-action`. So the chart also calls `preventDefault` on two-finger touch moves, on moves while the crosshair is pinned, and on iOS gesture events. A one-finger vertical swipe stays with the page.
 ## Proving "no memory leaks"
 
@@ -274,8 +274,8 @@ Both give the same verdicts.
 - **Core.** A day of trades (86,400 at one per second) runs through the platform-free model with duplicates, timeframe switches and frames. The test asserts that every internal structure stays within its bound: bars at the cap, ticks, seen sequence numbers, the change log. It also asserts that the whole day takes under 5 s. Measured on the development laptop: about 1.2 s, worst single step about 0.5 ms.
 - **Browser.** Read through the DevTools protocol, with forced garbage collection before each reading. Asserted: heap growth under 3 MB, DOM nodes within +5, listeners not above the start, frame p95 under 34 ms. Measured on the development laptop:
   - **200 create → load (2000 bars) → destroy cycles.** Heap went from 1.6 to 1.7 MB, DOM nodes stayed at 30 and event listeners at 14.
-  - **12 s of a live stream at 20× the brief's rate, with hover and zoom.** Heap went from 2.8 to 2.9 MB; frames p50/p95/p99 were 16.7/16.8/16.8 ms (steady 60 Hz on that machine).
-- **The test was checked against real leaks.** With the interval left running in `destroy()`, it fails loudly: heap 4.3 → 56.8 MB, nodes 60 → 660, listeners 24 → 224. A test that cannot fail proves nothing.
+  - **12 s of a live stream at 20× the brief's rate, with hover and zoom.** 300 trades were applied (asserted: more than 200). Heap went from 2.9 to 3.0 MB; frames p50/p95/p99 were 16.7/16.7/16.8 ms (steady 60 Hz on that machine). The first version of this test advanced its fake clock by 1 s per trade. After the future-timestamp rule (item 22) most of its trades were rejected, so it measured almost nothing; a reviewer caught it, and it now uses real time and asserts how many trades were applied.
+- **The test was checked against real leaks.** With the interval left running in `destroy()`, it fails loudly: heap 4.3 → 56.8 MB, nodes 60 → 660, listeners 24 → 224. A test that cannot fail proves nothing. (Those baselines are higher than the clean run's because the 10 warm-up charts already leaked under the planted bug.)
 - **Alternative considered.** *Watch heap size over a long run.* Noisy (GC timing) and slow to show small leaks. Structural bounds plus forced-GC DOM and listener counters give a clear yes or no in seconds.
 
 ## Demo app notes
@@ -363,6 +363,25 @@ Late in the day we ran five independent reviews with no context: core, rendering
   - The fix for a one-frame blank canvas on resize: canvas resize now draws immediately, but the test can only show that no blank canvas remains, not that one frame never flashed.
   - In one run of three e2e files in parallel, the duplicate-count test saw 1 duplicate where it expected 2 or more. It passed alone and in two full checks afterwards; we note it as possibly load-sensitive.
 
+## Independent review, round 2
+
+A second round of five fresh reviewers checked the round-1 fixes. Two of our fixes had caused regressions:
+- **The stream benchmark.** The future-timestamp rule made it measure rejected trades (see D16).
+- **The "% from a bar" button stayed pressed after a symbol switch.** History reset the anchor without the `anchor` event.
+
+New real bugs:
+- **A remote crash of the stand.** An over-capacity socket was closed before its error handler existed. Now over-capacity requests get HTTP 503 before a WebSocket exists.
+- **The pointer picked the neighbouring bar** on the left half of each candle.
+- **A redraw loop at 60 fps** after a correction followed by an empty history.
+- **A long-press on an axis** pinned an invisible crosshair that blocked page scroll.
+- **Two charts synced through `anchor` recursed.**
+- **A narrower screen kept a bar width above the new maximum.** Zooming in then zoomed out.
+- **No "No updates" badge when no live event ever arrived.** The feed clock now starts at `setHistory`.
+- **A failed symbol stayed without history** when the next one loaded.
+- **Docs.** Per-IP limits were bypassable with a forged header (Nginx now takes the rightmost `X-Forwarded-For` entry, and the limit is generous in case viewers share an address). Touch tests were overstated as "real", and some numbers were stale.
+
+All are fixed with tests. A few smaller items are listed as known limitations in the README.
+
 ## What did not work the first time
 
 1. **The order-independence test failed.** Without history, a late trade for an earlier minute was marked `stale`. A trade is now stale only before the history start or before bars dropped by the memory limit.
@@ -379,10 +398,12 @@ Late in the day we ran five independent reviews with no context: core, rendering
 12. **A false "bar corrected" on the public deployment.** After a reconnect, the backfill can carry the still-forming bar slightly ahead of the client, because a trade is still in flight. The core counted that catch-up as a price correction. Now, in a backfill, only closed bars can be corrections. Found by driving the deployed demo and reading its counters.
 13. **Our first leak mutation was not a leak.** We removed the listener cleanup from `destroy()` and expected the leak test to fail; it passed. The listeners hang on the chart's root element, and `destroy()` detaches it, so the garbage collector frees both. What really keeps a destroyed chart alive is anything reachable from the window: timers, animation frames, observers. Mutating the interval proved the test catches that.
 14. **A rare gap in the simulation.** If the stand starts in the last milliseconds of a minute, the first live trade lands in the next minute, and the current minute had no bar. A test caught it by chance. History now includes the current minute, and a test pins the race.
-15. **Vitest intermittently failed to load every test file** ("failed to find the runner"). Root cause, found late in the day: Vite's dependency cache held a pre-bundled copy of `vitest` itself, so test files imported a second instance. Clearing the cache fixed it every time. `npm test` now starts from a clean Vitest cache, and full checks passed first time from then on. Before that, every commit was gated on a full passing run anyway.
+15. **Vitest intermittently failed to load every test file** ("failed to find the runner"). Root cause, found late in the day: Vite's dependency cache held a pre-bundled copy of `vitest` itself, so test files imported a second instance. Clearing the cache fixed it every time. `npm test` first cleared one cache folder, which turned out not to be enough (item 23). Every commit was gated on a full passing run throughout.
 16. **Zoom on 1d was stuck after zooming in** (found on a real device). Two causes: the bar-width ceiling equalled the zoom-out floor, and the fitted view did not survive older history arriving (see D3).
 17. **TypeScript consumers could not see the types.** `package.json` pointed `types` at the `.ts` sources, and the `exports` map hid them. A throwaway consumer project got `Could not find a declaration file`. We now emit `.d.ts` files and map them in `exports`. Every build type-checks a consumer with both `bundler` and `node16` resolution. A deliberate wrong call marked `@ts-expect-error` proves the types are real, not `any`.
 18. **Our first end-to-end correctness check was blind to deduplication bugs.** It ran duplicates, reordering, drops and a reconnect together, then compared the chart with the server. A planted bug (duplicates counted but still applied) passed: the reconnect backfill overwrote the corrupted bars with the server's truth. The check now has two stages. Drops and a reconnect are tested for recovery. Duplicates and reordering run in a stretch with no backfill at all (asserted), so the chart alone must get the bars right. The same planted bug now fails the comparison (volume 12,436.94 vs the server's 12,430.11) and three unit tests.
 19. **Right after `createChart()` and `setHistory()`, `describe()` reported an empty screen.** The container size arrived only through `ResizeObserver`, a frame later. Found by the ES-module and iframe integration tests. The chart now measures its container synchronously at creation (no blank first frame either). The observer follows later changes, and in WebViews without it a manual `resize()` is available (tested).
 20. **Equal timestamps broke order-independence** (found by an independent review of this document). Open and close were picked by time alone, so trades sharing a millisecond were ordered by arrival. Ties are now broken by `seq`. A burst property test failed with the old rule and passes with the new one.
 21. **Two lookups per frame scanned the whole history** (the gap position and the percent anchor), although only visible bars are drawn. They now use binary search, and the "frame cost does not grow with history" test includes a gap and an anchor.
+22. **Our own fix broke our own benchmark.** Rejecting trades more than 2 minutes in the future was right, but the browser stream test fed a fake clock that ran 20 times faster than real time, so after about 6 s everything it sent was rejected and the 60 Hz figure measured an idle chart. A second independent review caught it. The test now uses real time and asserts the number of applied trades.
+23. **The Vitest cache, again.** Clearing one cache folder was not enough. The stale copy of `vitest` could live in either of two other cache folders. `npm test` now clears all three, and runs have been clean since.

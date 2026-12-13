@@ -144,12 +144,21 @@ export class ChartModel {
     this.time.width = Math.max(0, l.width - l.axisRight);
     this.price.top = 8;
     this.price.height = Math.max(0, l.height - l.axisBottom - 8);
+    // A narrower plot (e.g. a phone rotated) lowers the max spacing: keep within it.
+    this.time.spacing = Math.min(this.time.spacing, this.time.effectiveMax());
     this.time.clamp(this.bars().length - 1);
   }
 
-  setHistory(bars: readonly Bar[], lastSeq?: number): number {
+  /**
+   * `now` starts the feed clock: if no live event follows within `staleAfter`, the chart
+   * shows "No updates" (a socket that never connects must not look healthy). Without `now`,
+   * the clock starts at the first live event.
+   */
+  setHistory(bars: readonly Bar[], lastSeq?: number, now?: number): number {
     const n = this.series.setHistory(bars, lastSeq);
     this.anchorT = null;
+    this.revised.clear();
+    this.lastEventAt = now ?? null;
     this.time.rightOffset = 3;
     this.syncAppend(true);
     return n;
@@ -276,7 +285,8 @@ export class ChartModel {
       return;
     }
     const bars = this.bars();
-    const i = Math.round(this.time.index(x, bars.length - 1) - 0.5);
+    // index(x(i)) === i: bar i covers (i - 0.5, i + 0.5), so plain rounding picks the bar under x.
+    const i = Math.round(this.time.index(x, bars.length - 1));
     const b = bars[Math.max(0, Math.min(bars.length - 1, i))];
     this.anchorT = b ? b.t : null;
   }
@@ -316,9 +326,10 @@ export class ChartModel {
     // Binary search, not a scan: frame cost must not grow with the history length.
     const ai = this.anchorT === null ? -1 : lowerBound(bars, this.anchorT, (b) => b.t);
     const anchorBar = ai >= 0 && bars[ai]?.t === this.anchorT ? bars[ai] : undefined;
-    this.price.anchor = anchorBar ? anchorBar.c : null;
+    this.price.anchor = anchorBar && anchorBar.c > 0 ? anchorBar.c : null;
     // Percent mode only when the anchor bar exists (not, say, in a gap).
-    base.percent = !!anchorBar;
+    // Percent needs a positive anchor price (0 or negative has no meaningful % change).
+    base.percent = !!anchorBar && anchorBar.c > 0;
     this.price.fit(bars, r.from, r.to);
     let maxV = 0;
     for (let i = r.from; i <= r.to; i++) maxV = Math.max(maxV, bars[i].v);
@@ -362,7 +373,7 @@ export class ChartModel {
     }
 
     if (this.pointer && this.pointer.x >= 0 && this.pointer.x <= plot.w && this.pointer.y >= 0 && this.pointer.y <= plot.h) {
-      const fi = Math.round(this.time.index(this.pointer.x, last) - 0.5);
+      const fi = Math.round(this.time.index(this.pointer.x, last));
       const bar = fi >= 0 && fi <= last ? bars[fi] : null;
       base.crosshair = {
         x: bar ? this.time.x(fi, last) : this.pointer.x,
@@ -452,7 +463,9 @@ export class ChartModel {
   }
 
   /** True while some highlight is fading (the renderer keeps animating). */
-  animating(): boolean {
+  animating(now: number): boolean {
+    // Prune here too: frame() may return early (no bars) and never reach revisedLevel().
+    for (const [bt, at] of this.revised) if (now - at > this.revisedFor) this.revised.delete(bt);
     return this.revised.size > 0;
   }
 

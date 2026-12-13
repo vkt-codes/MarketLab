@@ -70,7 +70,7 @@ export class TimeScale {
 
     /** True when the view is exactly "all bars fit" (the default for sparse data). */
   isFitted(last: number): boolean {
-    return this.width > 0 && Math.abs(this.spacing - this.fitSpacing(last)) < 1e-6 && Math.abs(this.rightOffset - RIGHT_PAD) < 1e-6;
+    return this.width > 0 && Math.abs(this.spacing - this.fitSpacing(last)) < 1e-6 && Math.abs(this.rightOffset - this.fittedOffset) < 1e-6;
   }
 
   /** Switch to the "all bars fit" view. */
@@ -78,7 +78,11 @@ export class TimeScale {
     this.spacing = this.fitSpacing(last);
     this.rightOffset = RIGHT_PAD;
     this.clamp(last);
+    // Remember the offset after clamping, so isFitted() recognises this view.
+    this.fittedOffset = this.rightOffset;
   }
+
+  private fittedOffset = RIGHT_PAD;
 
   zoom(factor: number, anchorX: number, last: number): void {
     if (!(factor > 0) || !Number.isFinite(factor)) return;

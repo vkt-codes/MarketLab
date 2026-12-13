@@ -115,6 +115,7 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
   const listeners = new Map<keyof ChartEvents, Set<Listener<never>>>();
   const emit = <K extends keyof ChartEvents>(k: K, v: ChartEvents[K]) => {
     for (const fn of listeners.get(k) ?? []) {
+      if (destroyed) break; // a listener may destroy the chart
       // A throwing listener must not break input or rendering: report it asynchronously.
       try {
         (fn as Listener<ChartEvents[K]>)(v);
@@ -159,7 +160,7 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
     const f: Frame = model.frame(Date.now());
     if (baseDirty) {
       renderer.drawBase(f);
-      baseDirty = model.animating();
+      baseDirty = model.animating(Date.now());
     }
     renderer.drawOverlay(f);
     if (baseDirty) schedule(true);
@@ -189,8 +190,8 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
    * frame (that waiting showed one blank frame per resize). Same size: nothing to do.
    */
   const setSize = (w: number, h: number, force = false) => {
-    const nw = Math.max(0, Math.floor(w));
-    const nh = Math.max(0, Math.floor(h));
+    const nw = Number.isFinite(w) ? Math.max(0, Math.floor(w)) : 0;
+    const nh = Number.isFinite(h) ? Math.max(0, Math.floor(h)) : 0;
     const nd = win.devicePixelRatio || 1;
     if (!force && nw === width && nh === height && nd === dpr) return;
     width = nw;
@@ -245,7 +246,13 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
   watchDpr();
   // Visible keyboard focus (the canvas root is focusable).
   renderer.root.addEventListener('focus', () => {
-    if (renderer.root.matches(':focus-visible')) renderer.root.style.outline = `2px solid ${renderer.opts.theme.accent}`;
+    let keyboard = true;
+    try {
+      keyboard = renderer.root.matches(':focus-visible');
+    } catch {
+      // Older Safari: no :focus-visible selector; show the ring.
+    }
+    if (keyboard) renderer.root.style.outline = `2px solid ${renderer.opts.theme.accent}`;
   }, { signal: ac.signal });
   renderer.root.addEventListener('blur', () => (renderer.root.style.outline = 'none'), { signal: ac.signal });
   let ro: ResizeObserver | undefined;
@@ -281,8 +288,12 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
   return {
     setHistory(bars, o) {
       alive();
-      const n = model.setHistory(bars, o?.lastSeq);
+      const hadAnchor = model.anchorTime !== null;
+      // The feed clock starts now: no live event within staleAfter means "No updates".
+      const n = model.setHistory(bars, o?.lastSeq, Date.now());
       olderAsked = -1;
+      lastSeqGapKey = '';
+      if (hadAnchor) emit('anchor', null); // new data, no anchor: tell the app
       layout();
       afterView();
       return n;
@@ -308,6 +319,7 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
       alive();
       const now = Date.now();
       const out = updates.map((u) => model.applyBar(u, now));
+      checkSeqGaps();
       relayoutIfNeeded();
       schedule();
       return out;
@@ -338,8 +350,10 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
     },
     setPercentAnchor(t) {
       alive();
+      const before = model.anchorTime;
       model.setAnchorTime(t);
-      emit('anchor', model.anchorTime);
+      // No event when nothing changed: two charts synced through 'anchor' must not recurse.
+      if (model.anchorTime !== before) emit('anchor', model.anchorTime);
       schedule();
     },
     scrollToRealtime() {

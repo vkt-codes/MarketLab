@@ -85,6 +85,7 @@ export class CanvasRenderer {
   opts: RenderOptions;
   private fmtTime!: Intl.DateTimeFormat;
   private fmtDay!: Intl.DateTimeFormat;
+  private fmtDayUtc!: Intl.DateTimeFormat;
   private fmtFull!: Intl.DateTimeFormat;
   private fmtNum = new Map<number, Intl.NumberFormat>();
 
@@ -115,6 +116,7 @@ export class CanvasRenderer {
     this.opts = opts;
     this.fmtTime = new Intl.DateTimeFormat(opts.locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: tz });
     this.fmtDay = new Intl.DateTimeFormat(opts.locale, { day: 'numeric', month: 'short', timeZone: tz });
+    this.fmtDayUtc = new Intl.DateTimeFormat(opts.locale, { day: 'numeric', month: 'short', timeZone: 'UTC' });
     this.fmtFull = new Intl.DateTimeFormat(opts.locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: tz });
     this.fmtNum.clear();
     this.root.dir = opts.dir;
@@ -220,7 +222,7 @@ export class CanvasRenderer {
       // Line / area of closes. The last point turns grey when the feed is stale.
       const first = f.candles[0];
       const lastC = f.candles[f.candles.length - 1];
-      const color = stale ? t.stale : t.accent;
+      const color = t.accent;
       if (type === 'area') {
         // Any CSS colour works: transparency comes from globalAlpha, not from editing the string.
         ctx.fillStyle = t.accent;
@@ -250,6 +252,15 @@ export class CanvasRenderer {
       // The line breaks at missing intervals instead of drawing across them.
       f.candles.forEach((c, i) => (i === 0 || c.gapBefore ? ctx.moveTo(c.x, c.c) : ctx.lineTo(c.x, c.c)));
       ctx.stroke();
+      // Stale feed: only the newest segment greys out, like the newest candle.
+      const n = f.candles.length;
+      if (stale && lastC.newest && n > 1 && !lastC.gapBefore) {
+        ctx.strokeStyle = t.stale;
+        ctx.beginPath();
+        ctx.moveTo(f.candles[n - 2].x, f.candles[n - 2].c);
+        ctx.lineTo(lastC.x, lastC.c);
+        ctx.stroke();
+      }
       ctx.lineWidth = 1;
       for (const c of f.candles) {
         if (c.revised <= 0) continue;
@@ -301,7 +312,9 @@ export class CanvasRenderer {
       const w = ctx.measureText(label).width + 12;
       const lx = Math.min(Math.max(ax - w / 2, 2), plot.w - w - 2);
       ctx.fillStyle = t.accent;
-      const ty = f.volumeTop - 26;
+      // Above the status badges (stale / lost), which stack up from the volume line.
+      const badgeCount = (stale ? 1 : 0) + (f.lostUpdates > 0 ? 1 : 0);
+      const ty = f.volumeTop - 26 - badgeCount * 24;
       ctx.fillRect(lx, ty, w, 18);
       ctx.fillStyle = '#fff';
       ctx.textAlign = 'center';
@@ -348,11 +361,14 @@ export class CanvasRenderer {
     ctx.textAlign = 'center';
     // Dates may contain words (e.g. Arabic month names): use the locale's direction.
     ctx.direction = this.opts.dir;
-    // A date label wherever the day changes in the display time zone (not UTC midnight).
+    // A date label wherever the day changes in the display time zone. With ticks a day or more
+    // apart (1d bars, aligned to UTC), every label is a date, formatted in UTC so a daily bar
+    // is never labelled with the previous day west of UTC.
+    const daily = f.timeTicks.length > 1 && f.timeTicks[1].t - f.timeTicks[0].t >= 86_400_000;
     let prevDay = '';
     for (const tt of f.timeTicks) {
-      const day = this.fmtDay.format(tt.t);
-      const isDay = prevDay !== '' && day !== prevDay;
+      const day = (daily ? this.fmtDayUtc : this.fmtDay).format(tt.t);
+      const isDay = daily || (prevDay !== '' && day !== prevDay);
       prevDay = day;
       // Skip labels that would be cut by the edges.
       if (tt.x < 24 || tt.x > plot.w - 24) continue;

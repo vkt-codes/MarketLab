@@ -58,11 +58,11 @@ test('live stream under interaction: heap plateaus and frames stay smooth', asyn
     const t0 = Math.floor(Date.now() / MIN) * MIN - 5000 * MIN;
     chart.setHistory(Array.from({ length: 5000 }, (_, i) => ({ t: t0 + i * MIN, o: 100, h: 101, l: 99, c: 100 + Math.sin(i / 30), v: 10 })), { lastSeq: 0 });
     let seq = 1;
-    let fake = Date.now();
-    // 20 trades per second (20x the brief's rate), each one simulated second apart.
+    // 20 trades per second (20x the brief's rate), with real timestamps (future ones are rejected).
+    w.__applied = 0;
     w.__feed = setInterval(() => {
-      fake += 1000;
-      chart.pushTrades([{ seq: seq++, t: fake, p: 100 + Math.sin(seq / 50), q: 1 }]);
+      const v = (chart as unknown as { pushTrades(t: unknown[]): string[] }).pushTrades([{ seq: seq++, t: Date.now(), p: 100 + Math.sin(seq / 50), q: 1 }]);
+      if (v[0] === 'applied') (w.__applied as number)++;
     }, 50);
     const gaps: number[] = [];
     let last = performance.now();
@@ -93,6 +93,9 @@ test('live stream under interaction: heap plateaus and frames stay smooth', asyn
   const gaps = await page.evaluate(() => (window as unknown as { __gaps: number[] }).__gaps.slice().sort((a, b) => a - b));
   const p = (q: number) => gaps[Math.min(gaps.length - 1, Math.floor(gaps.length * q))];
   console.log(`stream 12 s (240 trades + hover/zoom): heap ${warm.heapMB.toFixed(1)} → ${end.heapMB.toFixed(1)} MB, frames ${gaps.length}, p50 ${p(0.5).toFixed(1)} ms, p95 ${p(0.95).toFixed(1)} ms, p99 ${p(0.99).toFixed(1)} ms`);
+  const applied = await page.evaluate(() => (window as unknown as { __applied: number }).__applied);
+  console.log(`trades applied during the run: ${applied}`);
+  expect(applied).toBeGreaterThan(200); // the load really reached the chart
   expect(end.heapMB - warm.heapMB).toBeLessThan(3);
   expect(p(0.95)).toBeLessThan(34); // no dropped frames beyond an occasional one at 60 Hz
 });

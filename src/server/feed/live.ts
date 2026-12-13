@@ -88,7 +88,9 @@ export class TwelveDataSource implements FeedSource {
   private lastOpenReconcile = -Infinity;
   private stopped = false;
   private retry = 0;
-  private timers: ReturnType<typeof setTimeout>[] = [];
+  // One handle each: retries replace, never accumulate.
+  private startTimer: ReturnType<typeof setTimeout> | undefined;
+  private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private hbTimer: ReturnType<typeof setInterval> | undefined;
   private reconcileTimer: ReturnType<typeof setInterval> | undefined;
   /** Upstream connections opened so far (a test checks there is only one at a time). */
@@ -142,14 +144,17 @@ export class TwelveDataSource implements FeedSource {
   async start(attempt = 0): Promise<void> {
     if (!this.key || this.stopped) return;
     // History first (7 days, paged: 3 REST calls per symbol), then the single live connection.
-    for (const s of this.symbols) await this.loadHistory(s);
+    // A symbol whose history failed (e.g. 429 while the next one succeeded) also triggers a retry.
+    let failed = false;
+    for (const s of this.symbols) if (!(await this.loadHistory(s))) failed = true;
     if (this.stopped) return;
-    if (this.reason) {
+    if (this.reason || failed) {
       // A rejected key is final. Anything else (429, network) is retried with backoff,
       // so a blip at deploy time does not leave live data off until the next restart.
       if (this.keyRejected) return;
       const delay = Math.min(5 * MINUTE, this.retryBaseMs * 2 ** attempt) * (0.8 + Math.random() * 0.4);
-      this.timers.push(setTimeout(() => void this.start(attempt + 1), delay));
+      clearTimeout(this.startTimer);
+      this.startTimer = setTimeout(() => void this.start(attempt + 1), delay);
       return;
     }
     this.connect();
@@ -158,7 +163,8 @@ export class TwelveDataSource implements FeedSource {
 
   stop(): void {
     this.stopped = true;
-    for (const t of this.timers) clearTimeout(t);
+    clearTimeout(this.startTimer);
+    clearTimeout(this.reconnectTimer);
     clearInterval(this.hbTimer);
     clearInterval(this.reconcileTimer);
     this.ws?.terminate();
@@ -169,18 +175,21 @@ export class TwelveDataSource implements FeedSource {
    * Load `historyMs` of 1-minute bars, newest page first, 5000 bars per request (the API
    * maximum), paging back with end_date. 7 days = 3 requests per symbol.
    */
-  private async loadHistory(symbol: string): Promise<void> {
+  /** Returns false when the first page failed (nothing loaded for this symbol). */
+  private async loadHistory(symbol: string): Promise<boolean> {
     const book = this.books.get(symbol)!;
     const since = this.now() - this.historyMs;
     let end: number | undefined;
     for (let page = 0; page < 10 && !this.stopped; page++) {
       const bars = await this.fetchBars(symbol, 5000, end);
-      if (!bars || bars.length === 0) return;
+      if (!bars) return page > 0;
+      if (bars.length === 0) return true;
       book.merge(bars.filter((b) => b.t >= since));
       const first = bars[0].t;
-      if (first <= since || bars.length < 5000) return;
+      if (first <= since || bars.length < 5000) return true;
       end = first - MINUTE;
     }
+    return true;
   }
 
   /**
@@ -249,7 +258,8 @@ export class TwelveDataSource implements FeedSource {
       // Exponential backoff with jitter (many clients never storm us; we never storm them).
       const delay = Math.min(60_000, 1000 * 2 ** this.retry) * (0.8 + Math.random() * 0.4);
       this.retry++;
-      this.timers.push(setTimeout(() => this.connect(), delay));
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = setTimeout(() => this.connect(), delay);
     });
   }
 
@@ -264,7 +274,7 @@ export class TwelveDataSource implements FeedSource {
     }
     if (!Value.Check(PriceEvent, m)) return; // subscribe-status, heartbeat replies, etc.
     const book = this.books.get(m.symbol);
-    if (!book || !(m.price > 0) || !Number.isFinite(m.timestamp)) {
+    if (!book || !Number.isFinite(m.price) || !(m.price > 0) || !Number.isFinite(m.timestamp)) {
       this.invalidUpstream++;
       return;
     }
