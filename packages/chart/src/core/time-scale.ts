@@ -15,7 +15,8 @@ export interface TimeScaleState {
 }
 
 export const MIN_SPACING = 2;
-export const MAX_SPACING = 64;
+// Wide enough to zoom into a handful of bars (e.g. 1d with a week of data) on a large screen.
+export const MAX_SPACING = 200;
 /** Empty bars kept to the right of the last bar by default. */
 export const RIGHT_PAD = 3;
 
@@ -60,14 +61,34 @@ export class TimeScale {
     return clamp(this.width / n, this.minSpacing, this.maxSpacing);
   }
 
+  /** True when the view is exactly "all bars fit" (the default for sparse data). */
+  isFitted(last: number): boolean {
+    return this.width > 0 && Math.abs(this.spacing - this.fitSpacing(last)) < 1e-6 && Math.abs(this.rightOffset - RIGHT_PAD) < 1e-6;
+  }
+
+  /** Switch to the "all bars fit" view. */
+  fit(last: number): void {
+    this.spacing = this.fitSpacing(last);
+    this.rightOffset = RIGHT_PAD;
+    this.clamp(last);
+  }
+
   zoom(factor: number, anchorX: number, last: number): void {
     if (!(factor > 0) || !Number.isFinite(factor)) return;
     const idx = this.index(anchorX, last);
     if (factor < 1) {
       // Zoom out stops where everything fits. If we are already below that (the data
       // just grew smaller), stay put instead of jumping.
-      const floor = Math.min(this.width > 0 ? this.fitSpacing(last) : this.minSpacing, this.spacing);
+      const fit = this.width > 0 ? this.fitSpacing(last) : this.minSpacing;
+      const floor = Math.min(fit, this.spacing);
       this.spacing = Math.max(this.spacing * factor, floor);
+      // Fully zoomed out and everything fits: snap to the fitted view instead of leaving
+      // the bars shifted wherever the cursor anchored the zoom.
+      if (this.spacing === fit && (last + 1 + RIGHT_PAD) * fit <= this.width + 0.5) {
+        this.rightOffset = RIGHT_PAD;
+        this.clamp(last);
+        return;
+      }
     } else {
       this.spacing = Math.min(this.spacing * factor, this.maxSpacing);
     }

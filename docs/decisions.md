@@ -35,6 +35,11 @@ Research behind the feature choices: [research.md](research.md).
   - Zoom keeps the bar under the cursor fixed (tested).
 - **Trade-off.** Gaps do not stretch the axis. We make them visible instead (D8).
 - **Zoom-out floor.** You can zoom out until all loaded bars fill the width, and no further; beyond that the data only squeezes into a corner. Loading older history lowers the floor by itself. If the view is already past the floor (fewer bars after a switch), zooming out leaves it as it is rather than jumping. Found on 1d with 8 bars.
+- **Bug found by hand, then fixed.** The first version locked zoom on 1d: the old maximum bar width (64 px) equalled the "everything fits" floor on a desktop screen. Also, switching to 1d while only 2 days were loaded fitted 2 huge candles and stayed like that when the rest of the week arrived.
+  - The maximum is now 200 px.
+  - The start view and the zoom-out floor use one formula, so zooming out returns exactly to the start view.
+  - A view that shows "all bars fit" stays that way as older history arrives.
+  - Regression tests cover 412, 1280 and 2560 px.
 
 ### D4. Timeframes are aggregated in the core from 1-minute bars
 
@@ -183,3 +188,4 @@ Alt+click a bar, or use the button, to rescale the axis to percent change from t
 13. **Our first leak mutation was not a leak.** We removed the listener cleanup from `destroy()` and expected the leak test to fail; it passed. The listeners hang on the chart's root element, and `destroy()` detaches it, so the garbage collector frees both. What really keeps a destroyed chart alive is anything reachable from the window: timers, animation frames, observers. Mutating the interval proved the test catches that.
 14. **A rare gap in the simulation.** If the stand starts in the last milliseconds of a minute, the first live trade lands in the next minute, and the current minute had no bar. A test caught it by chance. History now includes the current minute, and a test pins the race.
 15. **Known issue: Vitest sometimes fails to load all test files on the first run after edits** ("failed to find the runner"); the immediate rerun passes. We moved one cache that made it frequent (item 6), but the rest is not explained yet. Every commit is gated on a full passing run.
+16. **Zoom on 1d was stuck after zooming in** (found on a real device). Two causes: the bar-width ceiling equalled the zoom-out floor, and the fitted view did not survive older history arriving (see D3).

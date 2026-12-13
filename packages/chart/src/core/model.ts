@@ -120,7 +120,10 @@ export class ChartModel {
   }
 
   mergeBars(bars: readonly Bar[], lastSeq: number | undefined, now: number): number {
+    // A view showing "all bars fit" keeps showing all of them when older history arrives.
+    const wasFitted = this.time.isFitted(this.bars().length - 1);
     const n = this.series.mergeBars(bars, lastSeq);
+    if (wasFitted && n > 0) this.time.fit(this.bars().length - 1);
     for (const t of this.series.lastRevised) this.revised.set(t, now);
     this.syncAppend();
     return n;
@@ -185,7 +188,8 @@ export class ChartModel {
     const n = this.bars().length;
     const w = this.time.width;
     if (n > 0 && w > 0 && n * this.time.spacing < w * 0.8) {
-      this.time.spacing = Math.max(this.time.minSpacing, Math.min(this.time.maxSpacing, w / (n + this.time.rightOffset + 1)));
+      // Same formula as the zoom-out floor, so zooming out returns exactly to this view.
+      this.time.fit(n - 1);
     }
   }
 

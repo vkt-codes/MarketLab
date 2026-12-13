@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aggregate, ChartModel, findGaps, MINUTE, TIMEFRAMES, niceStep, PriceScale, Series, TimeframeView, TimeScale, type Bar, type Trade } from '../src/core/index.ts';
+import { aggregate, ChartModel, findGaps, MAX_SPACING, MINUTE, TIMEFRAMES, niceStep, PriceScale, Series, TimeframeView, TimeScale, type Bar, type Trade } from '../src/core/index.ts';
 
 const T0 = Date.UTC(2026, 11, 13, 12, 0);
 const bar = (i: number, c = 100 + i): Bar => ({ t: T0 + i * MINUTE, o: c, h: c + 1, l: c - 1, c, v: 10 });
@@ -184,10 +184,10 @@ describe('Time scale', () => {
   it('zoom is clamped and ignores garbage', () => {
     const s = ts();
     s.zoom(1000, 400, 999);
-    expect(s.spacing).toBe(64);
+    expect(s.spacing).toBe(MAX_SPACING);
     s.zoom(Number.NaN, 400, 999);
     s.zoom(0, 400, 999);
-    expect(s.spacing).toBe(64);
+    expect(s.spacing).toBe(MAX_SPACING);
   });
 
   it('zoom out stops where all data fits the width', () => {
@@ -313,7 +313,45 @@ describe('ChartModel (platform-free, no DOM)', () => {
     expect(p.points[p.points.length - 1].p).toBe(bar.c);
   });
 
-  it('timeframe switch keeps the same moment at the right edge when looking at the past', () => {
+  it('1d with a week of data: zoom in, then zoom out returns exactly to the start (phone and desktop widths)', () => {
+    for (const width of [412, 1280, 2560]) {
+      const m = new ChartModel();
+      m.setLayout({ width, height: 500, axisRight: 64, axisBottom: 28 });
+      const t0 = Math.floor(T0 / MINUTE) * MINUTE - 7 * 1440 * MINUTE;
+      m.setHistory(Array.from({ length: 7 * 1440 }, (_, i) => ({ t: t0 + i * MINUTE, o: 1, h: 2, l: 0.5, c: 1.5, v: 1 })), 0);
+      m.setTimeframe('1d');
+      const start = m.time.spacing;
+      const startOffset = m.time.rightOffset;
+      m.zoom(1.5, 200);
+      // On a huge screen a week of daily bars already sits at the max size: nothing to zoom into.
+      if (start < MAX_SPACING) expect(m.time.spacing, `zoom in at ${width}px`).toBeGreaterThan(start);
+      else expect(m.time.spacing).toBe(MAX_SPACING);
+      m.pan(-40);
+      for (let i = 0; i < 10; i++) m.zoom(0.67, 200);
+      expect(m.time.spacing, `zoom out at ${width}px`).toBeCloseTo(start, 6);
+      // Same view as at the start, not shifted by where the zoom was anchored.
+      expect(m.time.rightOffset).toBeCloseTo(startOffset, 6);
+      expect(m.frame(T0).candles.length).toBe(m.bars().length);
+    }
+  });
+
+    it('1d switched to with 2 days loaded keeps showing all bars as older history arrives', () => {
+    const m = new ChartModel();
+    m.setLayout({ width: 1280, height: 500, axisRight: 64, axisBottom: 28 });
+    const now = Math.floor(T0 / MINUTE) * MINUTE;
+    const mk = (from: number, n: number) => Array.from({ length: n }, (_, i) => ({ t: from + i * MINUTE, o: 1, h: 2, l: 0.5, c: 1.5, v: 1 }));
+    m.setHistory(mk(now - 1500 * MINUTE, 1500), 0);
+    m.setTimeframe('1d');
+    m.mergeBars(mk(now - 7 * 1440 * MINUTE, 7 * 1440 - 1500), undefined, T0);
+    expect(m.frame(T0).candles.length).toBe(m.bars().length);
+    // A zoomed-in view is left alone when history arrives.
+    m.zoom(2, 600);
+    const s = m.time.spacing;
+    m.mergeBars(mk(now - 8 * 1440 * MINUTE, 1440), undefined, T0);
+    expect(m.time.spacing).toBe(s);
+  });
+
+    it('timeframe switch keeps the same moment at the right edge when looking at the past', () => {
     const m = model(600);
     m.pan(2000);
     const before = m.frame(T0);
