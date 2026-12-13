@@ -17,14 +17,14 @@ Compiled on 2026-12-13 from official docs, release notes and GitHub issues of Tr
 - **TradingView Charting Library leaves reconnects to the app.** It does not reconnect by itself: the app calls `resetCache`/`resetData` ([Datafeed issues](https://www.tradingview.com/charting-library-docs/latest/connecting_data/Datafeed-Issues)).
 - **No feed-age indicator found.** We found no built-in indicator of how old the live data is in either TradingView or Lightweight Charts (absence of evidence, checked in their docs and release notes).
 
-**Our answer:** the data-trust layer, with visible gaps, stale-feed and lost-update badges and highlighted corrections, plus backfill by merge (D8, D12).
+**Our answer:** the data-trust layer, with visible gaps, stale-feed and lost-update badges and highlighted corrections, plus backfill by merge (D5, D12).
 
 ## Mobile and touch
 
 - **Lightweight Charts took several releases to get touch right.** The crosshair did not work on touch until 3.1.2, and touch-scroll fixes continued up to 4.1.1 ([release notes](https://tradingview.github.io/lightweight-charts/docs/release-notes)). The docs suggest `touch-action: none`, which blocks page scroll over the chart.
 - **uPlot has no built-in drag panning** ([README](https://github.com/leeoniya/uPlot)).
 
-**Our answer:** `touch-action: pan-y`, so a vertical swipe still scrolls the page. A horizontal swipe pans, a pinch zooms, and a long-press shows the crosshair.
+**Our answer:** `touch-action: pan-y`, so a vertical swipe still scrolls the page. A horizontal swipe pans, a pinch zooms, and a long-press pins the crosshair until a tap.
 
 ## Timeframes
 
@@ -52,6 +52,6 @@ Compiled on 2026-12-13 from official docs, release notes and GitHub issues of Tr
 | Highcharts | ~100 kB |
 | D3 | ~90 kB |
 | ECharts | ~157–177 kB |
-| **MarketLab Chart** | **~10 kB** (ESM and IIFE builds) |
+| **MarketLab Chart** | **~12 kB** (ESM and IIFE builds) |
 
 The sizes of other libraries are third-party measurements (Bundlephobia, TanStack comparison) and depend on version and imports.

@@ -50,6 +50,9 @@ export class Series {
   /** Time of the earliest / latest trade applied to bars[i]. Parallel to `bars`. */
   private firstT: number[] = [];
   private lastT: number[] = [];
+  /** Seq of the trade that set open / close; breaks ties between equal timestamps. */
+  private firstSeq: number[] = [];
+  private lastSeq: number[] = [];
 
   private ticks: Tick[] = [];
   /** Highest bar-update version seen per bar time (bounded, recent bars only). */
@@ -151,6 +154,8 @@ export class Series {
     this.bars = clean;
     this.firstT = clean.map((b) => b.t);
     this.lastT = clean.map((b) => b.t);
+    this.firstSeq = clean.map(() => -Infinity);
+    this.lastSeq = clean.map(() => -Infinity);
     this.ticks = [];
     this.barSeq.clear();
     this.seen.clear();
@@ -187,6 +192,8 @@ export class Series {
         this.bars[i] = b;
         this.firstT[i] = b.t;
         this.lastT[i] = b.t;
+        this.firstSeq[i] = -Infinity;
+        this.lastSeq[i] = -Infinity;
         if (priceChanged && !(liveT !== undefined && b.t >= liveT)) {
           this.revisedAt.set(b.t, now);
           this.stats.revised++;
@@ -196,6 +203,8 @@ export class Series {
         this.bars.splice(i, 0, b);
         this.firstT.splice(i, 0, b.t);
         this.lastT.splice(i, 0, b.t);
+        this.firstSeq.splice(i, 0, -Infinity);
+        this.lastSeq.splice(i, 0, -Infinity);
       }
       changed++;
       minT = Math.min(minT, b.t);
@@ -256,10 +265,14 @@ export class Series {
       this.bars[i] = bar;
       this.firstT[i] = t;
       this.lastT[i] = t;
+      this.firstSeq[i] = -Infinity;
+      this.lastSeq[i] = -Infinity;
     } else {
       this.bars.splice(i, 0, bar);
       this.firstT.splice(i, 0, t);
       this.lastT.splice(i, 0, t);
+      this.firstSeq.splice(i, 0, -Infinity);
+      this.lastSeq.splice(i, 0, -Infinity);
     }
     this.trim();
     this.bump(t);
@@ -297,17 +310,23 @@ export class Series {
       this.bars.splice(i, 0, bar);
       this.firstT.splice(i, 0, tr.t);
       this.lastT.splice(i, 0, tr.t);
+      this.firstSeq.splice(i, 0, tr.seq);
+      this.lastSeq.splice(i, 0, tr.seq);
     } else {
       // Copy on write: frames may still hold the old object.
       bar = { ...bar };
       this.bars[i] = bar;
-      if (tr.t < this.firstT[i]) {
+      // Earliest (time, then seq) sets open; latest sets close: same result in any arrival order,
+      // also when several trades share a timestamp.
+      if (tr.t < this.firstT[i] || (tr.t === this.firstT[i] && tr.seq < this.firstSeq[i])) {
         bar.o = tr.p;
         this.firstT[i] = tr.t;
+        this.firstSeq[i] = tr.seq;
       }
-      if (tr.t >= this.lastT[i]) {
+      if (tr.t > this.lastT[i] || (tr.t === this.lastT[i] && tr.seq > this.lastSeq[i])) {
         bar.c = tr.p;
         this.lastT[i] = tr.t;
+        this.lastSeq[i] = tr.seq;
       }
       bar.h = Math.max(bar.h, tr.p);
       bar.l = Math.min(bar.l, tr.p);
@@ -351,6 +370,8 @@ export class Series {
     this.bars.splice(0, extra);
     this.firstT.splice(0, extra);
     this.lastT.splice(0, extra);
+    this.firstSeq.splice(0, extra);
+    this.lastSeq.splice(0, extra);
     this.floorT = this.bars[0].t;
   }
 

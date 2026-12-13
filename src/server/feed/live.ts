@@ -135,7 +135,7 @@ export class TwelveDataSource implements FeedSource {
 
   async start(): Promise<void> {
     if (!this.key) return;
-    // History first (one REST call per symbol), then the single live connection.
+    // History first (7 days, paged: 3 REST calls per symbol), then the single live connection.
     for (const s of this.symbols) await this.loadHistory(s);
     if (this.stopped || this.reason) return;
     this.connect();

@@ -55,7 +55,24 @@ describe('Series: live update rules', () => {
     }
   });
 
-  it('marks late trades and reports seq gaps until filled', () => {
+  it('is order-independent also when trades share a timestamp (ties broken by seq)', () => {
+    // Bursts: 5 trades per millisecond-identical timestamp, different prices.
+    const trades: Trade[] = [];
+    let seq = 0;
+    for (let k = 0; k < 60; k++) for (let j = 0; j < 5; j++) trades.push({ seq: ++seq, t: T0 + k * 2000, p: 100 + ((seq * 7919) % 97) / 10, q: 1 });
+    const ref = new Series({ interval: MINUTE });
+    trades.forEach((t) => ref.applyTrade(t));
+    for (const seed of [3, 11, 99, 2024]) {
+      const s = new Series({ interval: MINUTE });
+      shuffle(trades, seed).forEach((t) => s.applyTrade(t));
+      expect(s.all()).toEqual(ref.all());
+    }
+    // Open is the first trade of the first timestamp, close the last trade of the last one.
+    expect(ref.at(0)?.o).toBe(trades[0].p);
+    expect(ref.at(0)?.c).toBe(trades[29 * 5 + 4].p);
+  });
+
+    it('marks late trades and reports seq gaps until filled', () => {
     const s = new Series({ interval: MINUTE });
     s.applyTrade(trade(1, 1, 10));
     s.applyTrade(trade(5, 5, 10));
@@ -372,6 +389,41 @@ describe('ChartModel (platform-free, no DOM)', () => {
     expect(f.gaps.length).toBe(1);
     expect(f.crosshair?.bar).not.toBeNull();
     expect(f.anchor).not.toBeNull();
+  });
+
+    it('renders only the visible range: frame size and cost do not grow with history', () => {
+    const build = (n: number) => {
+      const m = new ChartModel({ maxBars: 60_000 });
+      m.setLayout({ width: 1200, height: 600, axisRight: 64, axisBottom: 28 });
+      const t0 = T0 - n * MINUTE;
+      // A gap on screen and a percent anchor exercise every per-frame lookup.
+      const bars = Array.from({ length: n }, (_, i) => ({ t: t0 + i * MINUTE, o: 100, h: 101, l: 99, c: 100 + Math.sin(i / 50), v: 1 }));
+      bars.splice(n - 40, 3);
+      m.setHistory(bars, 0);
+      m.anchorAtX(600);
+      return m;
+    };
+    const small = build(1_000);
+    const big = build(50_000);
+    const fs = small.frame(T0);
+    const fb = big.frame(T0);
+    // Only what fits on screen is in the frame, whatever the history length.
+    const fits = Math.ceil(big.time.width / big.time.spacing) + 2;
+    expect(fb.candles.length).toBeLessThanOrEqual(fits);
+    expect(fb.candles.length).toBe(fs.candles.length);
+    expect(fb.gaps).toHaveLength(1);
+    expect(fb.anchor).not.toBeNull();
+    // And building a frame costs the same for 1k and 50k bars of history.
+    const time = (m: ChartModel) => {
+      const a = performance.now();
+      for (let i = 0; i < 200; i++) m.frame(T0 + i);
+      return performance.now() - a;
+    };
+    time(small);
+    time(big); // warm up
+    const ts = time(small);
+    const tb = time(big);
+    expect(tb).toBeLessThan(ts * 3 + 5);
   });
 
     it('feature C: percent mode anchored at the clicked bar reads 0% there', () => {

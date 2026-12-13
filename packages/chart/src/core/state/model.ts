@@ -1,5 +1,6 @@
 import { TimeframeView } from '../data/timeframe-view.ts';
 import { findGaps } from '../math/aggregate.ts';
+import { lowerBound } from '../math/search.ts';
 import { decimalsFor, niceStep, PriceScale } from '../math/price-scale.ts';
 import { Series, type Tick } from '../data/series.ts';
 import { timeTicks, TimeScale, type TimeTick } from '../math/time-scale.ts';
@@ -288,7 +289,9 @@ export class ChartModel {
     };
     if (!r) return base;
 
-    const anchorBar = this.anchorT === null ? undefined : bars.find((b) => b.t === this.anchorT);
+    // Binary search, not a scan: frame cost must not grow with the history length.
+    const ai = this.anchorT === null ? -1 : lowerBound(bars, this.anchorT, (b) => b.t);
+    const anchorBar = ai >= 0 && bars[ai]?.t === this.anchorT ? bars[ai] : undefined;
     this.price.anchor = anchorBar ? anchorBar.c : null;
     this.price.fit(bars, r.from, r.to);
     let maxV = 0;
@@ -312,7 +315,7 @@ export class ChartModel {
 
     const interval = this.view.interval;
     for (const g of findGaps(bars, interval, r.from, r.to)) {
-      const i = bars.findIndex((b) => b.t === g.to);
+      const i = lowerBound(bars, g.to, (b) => b.t);
       if (i > 0) base.gaps.push({ x: this.time.x(i - 0.5, last), missing: g.missing, from: g.from, to: g.to });
     }
 
@@ -327,7 +330,6 @@ export class ChartModel {
     const lb = bars[last];
     base.last = { y: this.price.y(lb.c), price: lb.c, up: lb.c >= lb.o };
     if (anchorBar) {
-      const ai = bars.indexOf(anchorBar);
       base.anchor = { x: this.time.x(ai, last), price: anchorBar.c };
     }
 

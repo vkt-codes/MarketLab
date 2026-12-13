@@ -12,6 +12,8 @@ Research behind the feature choices: [research.md](research.md). Porting the cor
 
 ### Index
 
+IDs follow the order in which decisions were made; sections group them by topic.
+
 | | Decision | Section |
 |---|---|---|
 | D1 | Three layers; the core cannot reach the platform | Architecture |
@@ -34,11 +36,11 @@ Research behind the feature choices: [research.md](research.md). Porting the cor
 
 | Feature | The pain or requirement behind it | Where it is proven |
 |---|---|---|
-| History + live trades with verdicts (`pushTrades`) | brief: live stream with duplicates and out-of-order data; LWC throws on older updates (#592) | order-independence test (300 shuffled trades, 4 seeds); checklist e2e: chart equals the server with no backfill |
+| History + live trades with verdicts (`pushTrades`) | brief: live stream with duplicates and out-of-order data; LWC throws on older updates (#592) | order-independence property tests (shuffled trades, also with shared timestamps); checklist e2e: with no backfill, the visible range and every visible bar equal the server |
 | Whole-bar live updates (`pushBars`) | kline feeds and test harnesses send bars, not trades | unit tests (replace, duplicate, rollback guard); e2e from a plain script |
 | Backfill by merge (`mergeBars`, `seqGap`, `needOlder`) | brief: reconnects and missing data; LWC needs a full `setData` reload to prepend (#1341) | checklist e2e: drops + reconnect repaired; idempotency unit test |
-| Timeframes 1m–1d from one base series | brief: timeframe switching; consistency across switches | checklist e2e: every timeframe equals the server aggregation |
-| Anchored zoom, pan that stays put, zoom-out floor | brief: scales consistent across zoom and pan; LWC fixed a time-scale jump during drag in 5.3.0 | time-scale unit tests; checklist e2e (anchor bar fixed, 60 Hz) |
+| Timeframes 1m–1d from one base series | brief: timeframe switching; consistency across switches | checklist e2e: every timeframe's visible summary equals the server aggregation, and on 15m, 1h and 1d every visible bar does |
+| Anchored zoom, pan that stays put, zoom-out floor | brief: scales consistent across zoom and pan; LWC fixed a time-scale jump during drag in 5.3.0 | time-scale unit tests; checklist e2e (anchor bar fixed, frame p95 under 34 ms asserted) |
 | Crosshair with OHLC legend | brief: crosshair and hover inspection | checklist e2e: the bar under the pointer, cleared on leave |
 | A. Data-trust layer (gaps, stale, lost, corrected) | LWC gap option open since 2021 (#699); no feed-age indicator found in LWC or TradingView | model tests; checklist e2e finds the 12-minute halt |
 | B. Price path inside a candle | not built into TradingView or LWC; workarounds need a lower timeframe | model test; visible in the demo on 15m and above |
@@ -47,7 +49,11 @@ Research behind the feature choices: [research.md](research.md). Porting the cor
 | `setSeries` (candles, line, area, volume) | brief: "setting series" | e2e from a plain script; visual check |
 | `describe()` | a canvas is opaque to agents, tests and assistive tech | unit tests (values, empty chart, no internal references); e2e |
 | `destroy()` that leaves nothing | brief: clean up every listener, loop and timer | CDP leak tests, checked with a planted leak |
-| Localization (en, ru, ar with RTL) | the brief's audience is international; RTL breaks layouts that were not built for it | e2e switches to Arabic: RTL with no sideways scroll |
+| Localization (en, ru, ar with RTL) | a requirement we were given for the demo; Arabic forces a right-to-left layout, which breaks UIs not built for it | e2e switches to Arabic: RTL with no sideways scroll |
+| Keyboard (arrows pan, +/- zoom, End returns to now) | the chart is focusable, so it must work without a pointer | covered by the gap test (keyboard panning) |
+| Light/dark theme | readability, and fitting the host app's look | demo check; the chart takes a full `Theme` object |
+| `heartbeat()` | a quiet market is not a dead feed: the server can say "alive" without data, so "stale" means really stale | stand test: heartbeats only while the source is alive |
+| `stats()`, `gapsInView()` | a harness or an ops dashboard can read what the chart handled (verdict counts, lost ranges) without pixels | the demo's counters panel; e2e assertions |
 | Fault panel on the stand | the brief's demo criteria (reconnects, duplicates, out-of-order, gaps) need a way to cause them on purpose | stand tests: faults are per connection; WebSocket policy |
 
 ## Architecture
@@ -62,7 +68,10 @@ Research behind the feature choices: [research.md](research.md). Porting the cor
   - tests assert zero runtime dependencies and that every library import resolves inside `packages/chart/src`.
 
   We verified each guard by adding a violating file and watching it fail.
-- **Rejected.** A single chart class mixing state and drawing, as most libraries do. It is faster to write, but the brief grades portability.
+- **Rejected.**
+  - *A single chart class mixing state and drawing,* as most libraries do. It is faster to write, but the brief grades portability.
+  - *SVG or DOM elements instead of Canvas 2D.* Thousands of nodes per frame cost layout time on every update, and every price would sit in the DOM, which goes against the brief's data-hygiene criterion.
+  - *WebGL.* See "Left out on purpose".
 
 - **Layers inside the core (enforced).** The core is split into `math` (scales, aggregation, search: pure functions), `data` (the series store and derived timeframes) and `state` (the model that produces a `Frame`). A test resolves every import and allows only downward edges: types ← math ← data ← state ← render. Render may take only *types* from the core, and input knows nothing of the core. Planted violations were checked: a math module importing the store, and the renderer importing model code; both fail. Earlier, `aggregate.ts` imported a helper from the store, so math depended on data. That was found while preparing this split and fixed.
 - **Lint vs test.** A lint rule that forbade more than one `../` (to keep imports inside the package) stopped making sense once the core had nested folders. The boundary test resolves real paths instead, so the rule was dropped rather than loosened.
@@ -97,7 +106,7 @@ Research behind the feature choices: [research.md](research.md). Porting the cor
   - Switching timeframe cannot show inconsistent candles, because there is one source of truth.
   - A live tick updates one place.
   - The intra-bar path (D9) is almost free.
-  - Highcharts and amCharts aggregate client-side; Lightweight Charts makes the app supply each timeframe (research.md).
+  - Highcharts and amCharts aggregate client-side; Lightweight Charts appears to leave each timeframe to the app (not fully verified, research.md).
 - **Trade-off.** Memory is bounded by a base-bar cap (50k bars by default). Coarse timeframes need deep 1-minute history.
 - **History depth: 7 days.**
   - **What it gives:** about 7 daily and 40 four-hour candles.
@@ -109,11 +118,12 @@ Research behind the feature choices: [research.md](research.md). Porting the cor
 ### D5. Explicit, order-independent update rules
 
 - **Choice.** Every live trade has a sequence number. Each trade gets a verdict: `applied`, `late`, `duplicate`, `invalid` or `stale`. A trade updates high/low/volume always, open only if it is the earliest in its bar, and close only if it is the latest.
-- **Why.** Out-of-order delivery gives the same bars as ordered delivery, and a test shuffles 300 trades with several seeds to prove it. Lightweight Charts throws `Cannot update oldest data` on an older update (#592); the maintainer's answer was "You can ignore these updates yourself".
+- **Why.** Out-of-order delivery gives the same bars as ordered delivery, also when trades share a timestamp: ties are broken by `seq`. Two property tests shuffle the trades with several seeds to prove it: 300 trades with distinct times, and bursts of 5 trades per timestamp. The tie rule was added after an independent review pointed out the gap. Lightweight Charts throws `Cannot update oldest data` on an older update (#592); the maintainer's answer was "You can ignore these updates yourself".
 - **Also.**
   - Lost messages (a seq jump) are tracked and reported, so the app can backfill.
   - History merges are idempotent, so a backfill can be repeated safely.
   - Memory for bars, ticks and seen sequence numbers is bounded.
+- **Trade-off.** Sequence numbers older than the remembered window (10,000 by default) count as already covered: a very late re-delivery is treated as a duplicate rather than applied.
 - **Alternatives considered.**
   - *Reject late updates* (what LWC does). Simplest, but the app then has to reorder, which is the job the brief gives the library.
   - *A reorder buffer* that waits N ms before applying. It adds latency to every trade and still fails for anything later than N.
@@ -125,6 +135,7 @@ Research behind the feature choices: [research.md](research.md). Porting the cor
 
 - **Choice.** When merged history changes a bar's prices, the bar is highlighted as corrected. When only volume changes, it updates silently.
 - **Why.** The Twelve Data price stream has no trade sizes, so the server's periodic REST reconciliation fills in volume. Treating that as a correction would make every bar flash, which is noise rather than information.
+- **Trade-off.** A genuine correction that changes only the volume is not highlighted.
 - **Alternatives considered.**
   - *Highlight every changed bar.* That was the first rule. While wiring Twelve Data we saw that every REST reconciliation changes the volume of every live-built bar, so it would have flashed constantly. We changed it before it shipped.
   - *Never highlight.* That hides real corrections, which feature A exists to show.
@@ -133,7 +144,7 @@ Research behind the feature choices: [research.md](research.md). Porting the cor
 
 ### D7. Our focus: a chart you can trust while the feed misbehaves
 
-The brief grades live updates, reconnects, duplicates, out-of-order data and missing intervals. Research showed these are the places where existing tools push work onto the app or hide problems (research.md). So we built the core reliably, then two features on top that existing tools lack:
+The brief grades live updates, reconnects, duplicates, out-of-order data and missing intervals. Research showed these are the places where existing tools push work onto the app or hide problems (research.md). So we built the core reliably, then three features on top that existing tools lack (A, B, C below):
 
 ### D8. Feature A: a data-trust layer
 
@@ -240,6 +251,19 @@ Both give the same verdicts.
   - **Now** (feedback from testing on a real phone): a long press pins the crosshair. After lifting, dragging moves it and does not scroll the page; a short tap removes it.
   - **Tested** with real touch pointer events in e2e.
 - **Claiming our gestures.** Chrome on Android honoured `touch-action: pan-y`, but in Samsung Internet a pinch zoomed the whole page. Some browsers (Samsung Internet with forced zoom, iOS Safari) do not fully honour `touch-action`. So the chart also calls `preventDefault` on two-finger touch moves, on moves while the crosshair is pinned, and on iOS gesture events. A one-finger vertical swipe stays with the page.
+## Proving "no memory leaks"
+
+### D16. Bounds, not hopes: structural soak tests plus GC-backed browser checks
+
+- **Core.** A day of trades (86,400 at one per second) runs through the platform-free model with duplicates, timeframe switches and frames. The test asserts that every internal structure stays within its bound: bars at the cap, ticks, seen sequence numbers, the change log. It also asserts that the whole day takes under 5 s. Measured on the development laptop: about 1.2 s, worst single step about 0.5 ms.
+- **Browser.** Read through the DevTools protocol, with forced garbage collection before each reading. Asserted: heap growth under 3 MB, DOM nodes within +5, listeners not above the start, frame p95 under 34 ms. Measured on the development laptop:
+  - **200 create → load (2000 bars) → destroy cycles.** Heap went from 1.6 to 1.7 MB, DOM nodes stayed at 30 and event listeners at 14.
+  - **12 s of a live stream at 20× the brief's rate, with hover and zoom.** Heap went from 2.8 to 2.9 MB; frames p50/p95/p99 were 16.7/16.8/16.8 ms (steady 60 Hz on that machine).
+- **The test was checked against real leaks.** With the interval left running in `destroy()`, it fails loudly: heap 4.3 → 56.8 MB, nodes 60 → 660, listeners 24 → 224. A test that cannot fail proves nothing.
+- **Alternative considered.** *Watch heap size over a long run.* Noisy (GC timing) and slow to show small leaks. Structural bounds plus forced-GC DOM and listener counters give a clear yes or no in seconds.
+
+## Demo app notes
+
 - **Theme in browsers with their own dark mode (known limitation).**
   - **Symptom.** With Samsung Internet's own dark mode on, the page stays dark whatever theme is chosen, while the canvas chart follows the choice.
   - **Why.** The browser repaints the page's colours itself; the page's CSS and scripts do not see it.
@@ -249,17 +273,6 @@ Both give the same verdicts.
   - *`touch-action: none`* (what LWC documents). Every gesture belongs to the chart, but the page can no longer be scrolled over it, which traps users on phones.
   - *Long-press shows the crosshair only while held.* That was the first version; it is hard to read with a finger covering the chart.
 - **One inline script, on purpose.** The demo page has an 8-line script in `<head>` that applies the saved theme before the first paint; a module script runs too late and the page would flash the wrong theme. The library has no inline code. The cost is duplication with `applyThemeMode()` in `demo/main.ts`, and both places point at each other.
-
-## Proving "no memory leaks"
-
-### D16. Bounds, not hopes: structural soak tests plus GC-backed browser checks
-
-- **Core.** A day of trades (86,400 at one per second) runs through the platform-free model with duplicates, timeframe switches and frames. The test asserts that every internal structure stays within its bound: bars at the cap, ticks, seen sequence numbers, the change log. Result: about 1.2 s for the whole day, worst single step about 0.5 ms.
-- **Browser.** Measured through the DevTools protocol, with forced garbage collection before each reading:
-  - **200 create → load (2000 bars) → destroy cycles.** Heap went from 1.6 to 1.7 MB, DOM nodes stayed at 30 and event listeners at 14.
-  - **12 s of a live stream at 20× the brief's rate, with hover and zoom.** Heap went from 2.8 to 2.9 MB; frames p50/p95/p99 were 16.7/16.8/16.8 ms (steady 60 Hz).
-- **The test was checked against real leaks.** With the interval left running in `destroy()`, it fails loudly: heap 4.3 → 56.8 MB, nodes 60 → 660, listeners 24 → 224. A test that cannot fail proves nothing.
-- **Alternative considered.** *Watch heap size over a long run.* Noisy (GC timing) and slow to show small leaks. Structural bounds plus forced-GC DOM and listener counters give a clear yes or no in seconds.
 
 ## Packaging and deployment
 
@@ -291,12 +304,17 @@ Choices we made, used, and then changed, with the reason.
 | Alt+click as the only way to set the percent anchor | also long-press + button (D10) | phones have no Alt; caught by the mobile e2e run |
 | Timeframe buttons and settings in the header | timeframes above the chart, language and theme in a settings dialog | testing on a phone: the header wrapped, and the buttons were far from the chart |
 | Maximum bar width 64 px | 200 px, with the start view and the zoom-out floor from one formula (D3) | zoom was locked on 1d with a week of data |
-| 2 days of history (30 days also considered) | 7 days (D4) | 1d showed 3 candles; 30 days cost start time and about 2.5 MB on a phone |
+| 2 days of history (30 days also considered) | 7 days (D4) | with 2 days of data, 1d had only 3 candles to show; 30 days cost start time and about 2.5 MB on a phone |
 | Reload the page after a theme change in Samsung Internet | dropped, documented as a known limitation | it disrupts the user for an unconfirmed gain |
 | Nginx and the API in two containers (the earlier sandbox) | one container (D15) | Railway runs one container per service; cross-service DNS was a risk near the deadline |
 | A lint rule limiting `../` depth | a test that resolves real import paths | the core got nested layers; the rule became wrong, and the test is exact |
 | `aggregate.ts` sharing a helper with the store | a pure `math/search.ts` | math depended on data; found while making layers explicit (D1) |
 | An MCP server for AI agents (considered) | `describe()` only (D19) | not a library feature; time was better spent on correctness |
+
+## What each level of test can and cannot catch
+
+- **Unit property tests** (shuffled trades, shared timestamps, merges) are where the update rules are proven. Planted bugs in the open/high/close rules for late trades were caught there (2 failing tests each).
+- **The end-to-end checklist** proves the whole chain: stand, socket, client and chart, compared with the server range by range and bar by bar. It caught a planted "duplicates counted but applied" bug. It did not catch planted bugs in the late-trade open and high rules. At one trade per second with reordering in batches of 3, a late trade rarely sets a bar's open or high in a 15-second run. So we do not claim the e2e run catches every possible bar corruption; the property tests cover that.
 
 ## What did not work the first time
 
@@ -319,3 +337,5 @@ Choices we made, used, and then changed, with the reason.
 17. **TypeScript consumers could not see the types.** `package.json` pointed `types` at the `.ts` sources, and the `exports` map hid them. A throwaway consumer project got `Could not find a declaration file`. We now emit `.d.ts` files and map them in `exports`. Every build type-checks a consumer with both `bundler` and `node16` resolution. A deliberate wrong call marked `@ts-expect-error` proves the types are real, not `any`.
 18. **Our first end-to-end correctness check was blind to deduplication bugs.** It ran duplicates, reordering, drops and a reconnect together, then compared the chart with the server. A planted bug (duplicates counted but still applied) passed: the reconnect backfill overwrote the corrupted bars with the server's truth. The check now has two stages. Drops and a reconnect are tested for recovery. Duplicates and reordering run in a stretch with no backfill at all (asserted), so the chart alone must get the bars right. The same planted bug now fails the comparison (volume 12,436.94 vs the server's 12,430.11) and three unit tests.
 19. **Right after `createChart()` and `setHistory()`, `describe()` reported an empty screen.** The container size arrived only through `ResizeObserver`, a frame later. Found by the ES-module and iframe integration tests. The chart now measures its container synchronously at creation (no blank first frame either). The observer follows later changes, and in WebViews without it a manual `resize()` is available (tested).
+20. **Equal timestamps broke order-independence** (found by an independent review of this document). Open and close were picked by time alone, so trades sharing a millisecond were ordered by arrival. Ties are now broken by `seq`. A burst property test failed with the old rule and passes with the new one.
+21. **Two lookups per frame scanned the whole history** (the gap position and the percent anchor), although only visible bars are drawn. They now use binary search, and the "frame cost does not grow with history" test includes a gap and an anchor.

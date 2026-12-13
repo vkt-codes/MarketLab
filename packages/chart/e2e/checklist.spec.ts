@@ -51,6 +51,7 @@ async function serverSummary(from: number, to: number, interval: number) {
   }
   const bars = [...buckets.entries()].sort((a, b) => a[0] - b[0]).map(([, b]) => b);
   return {
+    buckets,
     open: bars[0].o,
     high: Math.max(...bars.map((b) => b.h)),
     low: Math.min(...bars.map((b) => b.l)),
@@ -58,6 +59,32 @@ async function serverSummary(from: number, to: number, interval: number) {
     volume: bars.reduce((s, b) => s + b.v, 0),
     bars: bars.length,
   };
+}
+
+/**
+ * Bar by bar: sweep the crosshair across the plot and compare every visible bar (OHLCV) with
+ * the server's bar for the same time. Uses only describe(), like an external harness would.
+ */
+async function expectBarsMatchServer() {
+  const v = await view();
+  const s = await serverSummary(v.range!.from, v.range!.to, v.interval);
+  const b = await chartBox();
+  const plotW = b.width - 70; // price axis on the right
+  const step = Math.max(2, plotW / v.range!.bars / 2);
+  const seen = new Map<number, { o: number; h: number; l: number; c: number; v: number }>();
+  for (let x = 2; x < plotW; x += step) {
+    await page.mouse.move(b.x + x, b.y + b.height * 0.4);
+    const h = (await view()).hovered as { t: number; o: number; h: number; l: number; c: number; v: number } | null;
+    if (h) seen.set(h.t, h);
+  }
+  await page.mouse.move(b.x + b.width / 2, b.y - 40);
+  expect(seen.size).toBeGreaterThanOrEqual(Math.floor(v.range!.bars * 0.95)); // the sweep hit (almost) every bar
+  for (const [t, bar] of seen) {
+    const ref = s.buckets.get(t);
+    expect(ref, `server bar at ${new Date(t).toISOString()}`).toBeDefined();
+    expect({ o: bar.o, h: bar.h, l: bar.l, c: bar.c }, new Date(t).toISOString()).toEqual({ o: ref!.o, h: ref!.h, l: ref!.l, c: ref!.c });
+    expect(bar.v).toBeCloseTo(ref!.v, 6);
+  }
 }
 
 async function expectMatchesServer() {
@@ -255,7 +282,8 @@ test('3, 4. duplicates and out-of-order trades, with NO backfill: the chart alon
   expect(s.late - s0.late).toBeGreaterThan(0); // 4. out-of-order trades arrived
   expect((await feed()).backfills).toBe(backfillsBefore); // nothing was refilled
   expect((await view()).feed.lostUpdates).toBe(0);
-  await expectMatchesServer(); // still exactly the server's data (volume included)
+  await expectMatchesServer(); // the visible range summary equals the server (volume included)
+  await expectBarsMatchServer(); // and so does every visible bar, one by one
 });
 
 test('10. timeframe switching: every timeframe equals the server aggregation', async () => {
@@ -265,6 +293,7 @@ test('10. timeframe switching: every timeframe equals the server aggregation', a
     const v = await view();
     expect(v.timeframe).toBe(tf);
     await expectMatchesServer();
+    if (tf === '15m' || tf === '1h' || tf === '1d') await expectBarsMatchServer();
   }
 });
 
