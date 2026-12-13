@@ -114,6 +114,8 @@ The chart draws one price series (as candles, a line or an area) plus volume. Se
 
 - **Browsers with their own dark mode.** Samsung Internet's dark mode repaints page colours on its own, so the page can stay dark while the chart follows the chosen theme. Turn the browser's dark mode off to use the theme switch. Details: [decisions.md](docs/decisions.md), D17.
 
+- **iOS / Safari (WebKit) is not tested.** All automated tests run in Chromium (desktop and an emulated Android phone), and a real Android phone was checked by hand. The library uses only standard APIs that Safari supports: Canvas 2D, Pointer Events, ResizeObserver (with a manual fallback) and Intl. It also blocks iOS page-zoom gestures over the chart. So we expect it to work on iPhone and iPad, but that is an expectation, not a verified result.
+
 ## Read more
 
 - [docs/decisions.md](docs/decisions.md): every significant decision, what we rejected and why, and what did not work the first time.
