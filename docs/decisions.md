@@ -25,6 +25,7 @@ IDs follow the order in which decisions were made; sections group them by topic.
 | D7–D10 | Focus on trust; features A (data trust), B (inside a candle), C (percent from any bar) | Product features |
 | D18 | One series, three ways to draw it; two ways to feed it live | Product features |
 | D19 | `describe()`: the chart, readable by machines | Product features |
+| D20 | Data hygiene; what cannot be protected on the client | Data sources |
 | D11–D14 | Two data sources, one upstream connection, key on the server, per-connection faults | Data sources |
 | D17 | Pinned crosshair; claiming touch gestures explicitly | Touch |
 | D16 | Proving "no memory leaks" | Leaks |
@@ -241,6 +242,21 @@ Both give the same verdicts.
 - **Alternatives considered.**
   - *A global fault switch over HTTP.* That was the first version, and it is wrong for a public link.
   - *Per-visitor state keyed by a cookie.* More moving parts than putting the controls on the socket the faults apply to.
+
+### D20. Data hygiene: prevent accidental exposure, and say plainly what cannot be protected
+
+- **Choice.**
+  - Raw series stay inside the `createChart()` closure, never on `window` and never in the DOM: the chart is pixels on a canvas.
+  - The API hands out summaries and copies only.
+  - Tests check all of this on the live demo page, deep-scanning `window` and the whole DOM. A planted `window.__debugBars` fails the check.
+- **Found by the scan.** The demo's inline theme script created a global `m` (only a theme name, but a global). It is now wrapped, and the test asserts that the page adds no globals at all.
+- **Honesty.**
+  - Client-side code cannot hide data from the person running it: DevTools, debuggers, canvas readback and extensions all see it.
+  - The README says so and names what does protect data: server-side authentication, entitlements, rate limits and delayed data.
+  - The one secret we have, the API key, therefore never reaches the client (D13).
+- **Alternatives considered.**
+  - *Obfuscating or encrypting the data in the browser.* The key to decrypt would have to ship to the same browser, so it only adds cost and a false sense of safety.
+  - *Rendering prices as DOM text for accessibility.* `describe()` gives machine-readable access without putting the series into the DOM.
 
 ## Touch on real phones
 

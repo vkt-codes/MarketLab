@@ -110,6 +110,28 @@ Times are UTC epoch milliseconds. Prices and sizes are numbers; the library only
 
 The chart draws one price series (as candles, a line or an area) plus volume. Several series, overlays and indicators were left out on purpose: depth over breadth. See [decisions.md](docs/decisions.md), D18.
 
+## Data handling and security
+
+**What the library does**
+
+- **Raw series live only inside the `createChart()` closure.** Nothing is put on `window`. A test deep-scans everything reachable from `window` on the live demo page, and a planted `window.__debugBars` fails it.
+- **The DOM holds no data.** The chart is two `<canvas>` elements; prices, axes and the legend are pixels. A test checks the whole page's text and attributes for price-like numbers while live data flows.
+- **Only the visible range is drawn.** The frame holds what fits on screen; its size and cost do not grow with history (tested with 1k vs 50k bars).
+- **The API returns summaries and copies.** `describe()` and `stats()` give summaries and copies, never internal arrays. The `Chart` object has methods only.
+- **Memory is bounded and cleaned up.** Bars, ticks and sequence memory have caps. `destroy()` frees everything, tested with forced GC and a planted leak.
+
+**What the demo stand does**
+
+- **The Twelve Data key stays on the server,** sent in headers, never in URLs, never in the browser.
+- **Every HTTP request and WebSocket message is validated against a schema.** Invalid input gets a 400 or a WebSocket close code, and nothing guesses.
+- **Load is capped:** 200 browser connections, one fault action per second per connection, and an `/api` rate limit per IP in Nginx.
+
+**What cannot be protected on the client, honestly**
+
+- **Anything sent to the browser can be read by the person using it.** DevTools shows every history response and WebSocket frame. A debugger can read closures. Canvas pixels can be read back. A browser extension with page access sees all of it.
+- **What our hygiene does protect against** is accidental exposure: other scripts on the same page (widgets, analytics, ads) enumerating globals or scraping the DOM, and data lingering after the chart is gone. It is not protection from the user.
+- **Protecting data that must stay protected** (licensed or paid feeds) is the server's job: authentication, per-user entitlements, rate limits, delayed or aggregated data, watermarking. The demo stand has no user accounts. It is a public demo, and whether licensed data may be shown publicly is governed by the provider's terms.
+
 ## Known limitations
 
 - **Browsers with their own dark mode.** Samsung Internet's dark mode repaints page colours on its own, so the page can stay dark while the chart follows the chosen theme. Turn the browser's dark mode off to use the theme switch. Details: [decisions.md](docs/decisions.md), D17.

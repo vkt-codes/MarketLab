@@ -9,13 +9,16 @@
   // Before the first paint: apply the saved theme, so there is no flash of the wrong one.
   // It must be inline: a module script runs after the first paint. Keep in sync with
   // applyThemeMode() and the 'ml-theme' key in demo/main.ts.
-  try {
-    var m = localStorage.getItem('ml-theme');
-    if (m === 'light' || m === 'dark') {
-      document.documentElement.dataset.theme = m;
-      document.querySelector('meta[name="color-scheme"]').setAttribute('content', 'only ' + m);
-    }
-  } catch (e) {}
+  // Wrapped in a function: no globals.
+  (function () {
+    try {
+      var m = localStorage.getItem('ml-theme');
+      if (m === 'light' || m === 'dark') {
+        document.documentElement.dataset.theme = m;
+        document.querySelector('meta[name="color-scheme"]').setAttribute('content', 'only ' + m);
+      }
+    } catch (e) {}
+  })();
 </script>
 <title>MarketLab Chart</title>
 <link rel="stylesheet" href="./style.css">
