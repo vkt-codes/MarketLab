@@ -1,0 +1,215 @@
+import { describe, expect, it } from 'vitest';
+import { aggregate, findGaps, MINUTE, niceStep, PriceScale, Series, TimeframeView, TimeScale, type Bar, type Trade } from '../src/core/index.ts';
+
+const T0 = Date.UTC(2026, 11, 13, 12, 0);
+const bar = (i: number, c = 100 + i): Bar => ({ t: T0 + i * MINUTE, o: c, h: c + 1, l: c - 1, c, v: 10 });
+const history = (n: number) => Array.from({ length: n }, (_, i) => bar(i));
+const trade = (seq: number, sec: number, p: number, q = 1): Trade => ({ seq, t: T0 + sec * 1000, p, q });
+
+function shuffle<T>(a: T[], seed: number): T[] {
+  const r = [...a];
+  let s = seed;
+  for (let i = r.length - 1; i > 0; i--) {
+    s = (s * 1103515245 + 12345) & 0x7fffffff;
+    const j = s % (i + 1);
+    [r[i], r[j]] = [r[j], r[i]];
+  }
+  return r;
+}
+
+describe('Series: live update rules', () => {
+  it('builds bars from trades: open first, close last, high/low, volume', () => {
+    const s = new Series({ interval: MINUTE });
+    s.applyTrade(trade(1, 1, 10));
+    s.applyTrade(trade(2, 20, 12));
+    s.applyTrade(trade(3, 40, 9));
+    s.applyTrade(trade(4, 59, 11));
+    expect(s.all()).toEqual([{ t: T0, o: 10, h: 12, l: 9, c: 11, v: 4 }]);
+  });
+
+  it('ignores duplicates by seq and counts them', () => {
+    const s = new Series({ interval: MINUTE });
+    expect(s.applyTrade(trade(1, 1, 10))).toBe('applied');
+    expect(s.applyTrade(trade(1, 1, 10))).toBe('duplicate');
+    expect(s.last()?.v).toBe(1);
+    expect(s.stats.duplicate).toBe(1);
+  });
+
+  it('treats trades already in history (seq <= lastSeq) as duplicates', () => {
+    const s = new Series({ interval: MINUTE });
+    s.setHistory(history(3), 100);
+    expect(s.applyTrade(trade(100, 130, 999))).toBe('duplicate');
+    expect(s.applyTrade(trade(101, 130, 103))).toBe('applied');
+  });
+
+  it('result does not depend on arrival order (out-of-order trades)', () => {
+    const trades: Trade[] = [];
+    for (let i = 0; i < 300; i++) trades.push(trade(i + 1, i, 100 + Math.sin(i / 7) * 5, (i % 5) + 1));
+    const ref = new Series({ interval: MINUTE });
+    trades.forEach((t) => ref.applyTrade(t));
+    for (const seed of [1, 7, 42, 1234]) {
+      const s = new Series({ interval: MINUTE });
+      shuffle(trades, seed).forEach((t) => s.applyTrade(t));
+      expect(s.all()).toEqual(ref.all());
+      expect(s.seqGaps()).toEqual([]);
+    }
+  });
+
+  it('marks late trades and reports seq gaps until filled', () => {
+    const s = new Series({ interval: MINUTE });
+    s.applyTrade(trade(1, 1, 10));
+    s.applyTrade(trade(5, 5, 10));
+    expect(s.seqGaps()).toEqual([{ from: 2, to: 4 }]);
+    expect(s.confirmedSeq).toBe(1);
+    expect(s.applyTrade(trade(3, 3, 10))).toBe('late');
+    expect(s.seqGaps()).toEqual([{ from: 2, to: 2 }, { from: 4, to: 4 }]);
+    s.mergeBars([], 5);
+    expect(s.seqGaps()).toEqual([]);
+    expect(s.confirmedSeq).toBe(5);
+  });
+
+  it('rejects invalid and stale trades without throwing', () => {
+    const s = new Series({ interval: MINUTE });
+    s.setHistory(history(5));
+    expect(s.applyTrade({ seq: 1, t: T0, p: Number.NaN, q: 1 })).toBe('invalid');
+    expect(s.applyTrade({ seq: 2, t: T0, p: 10, q: -1 })).toBe('invalid');
+    expect(s.applyTrade({ seq: 3.5, t: T0, p: 10, q: 1 })).toBe('invalid');
+    expect(s.applyTrade(trade(4, -3600, 10))).toBe('stale');
+    expect(s.length).toBe(5);
+  });
+
+  it('a trade inside a missing interval creates the bar there', () => {
+    const s = new Series({ interval: MINUTE });
+    s.setHistory([bar(0), bar(1), bar(5)]);
+    s.applyTrade(trade(1, 3 * 60 + 5, 50));
+    expect(s.all().map((b) => (b.t - T0) / MINUTE)).toEqual([0, 1, 3, 5]);
+  });
+
+  it('merge is idempotent, replaces corrected bars and counts revisions', () => {
+    const s = new Series({ interval: MINUTE });
+    s.setHistory(history(5));
+    expect(s.mergeBars(history(5))).toBe(0);
+    const fixed = { ...bar(2), c: 50, l: 49, o: 50 };
+    expect(s.mergeBars([fixed, bar(7)])).toBe(2);
+    expect(s.at(2)).toEqual(fixed);
+    expect(s.stats.revised).toBe(1);
+    expect(s.revisedTime(fixed.t)).toBeDefined();
+    expect(s.length).toBe(6);
+  });
+
+  it('sanitizes history: drops broken bars, sorts, aligns, de-duplicates', () => {
+    const s = new Series({ interval: MINUTE });
+    s.setHistory([bar(2), { ...bar(1), h: 0 }, { ...bar(0), t: T0 + 5 }, bar(2, 7)]);
+    expect(s.all()).toEqual([bar(0), bar(2, 7)]);
+  });
+
+  it('keeps memory bounded: bars, ticks and seq memory', () => {
+    const s = new Series({ interval: 1000, maxBars: 100, maxTicks: 50, seqWindow: 200 });
+    for (let i = 1; i <= 5000; i++) s.applyTrade({ seq: i, t: T0 + i * 1000, p: 100, q: 1 });
+    expect(s.length).toBe(100);
+    expect(s.ticksIn(0, Infinity).length).toBe(50);
+    expect(s.applyTrade({ seq: 10, t: T0 + 4999_000, p: 1, q: 1 })).toBe('duplicate');
+  });
+});
+
+describe('Timeframe aggregation', () => {
+  it('aggregates OHLCV correctly', () => {
+    const b = history(10);
+    const out = aggregate(b, 5 * MINUTE);
+    expect(out).toHaveLength(2);
+    expect(out[0]).toEqual({ t: T0, o: 100, h: 105, l: 99, c: 104, v: 50 });
+  });
+
+  it('incremental view equals a full rebuild after live and late updates', () => {
+    const s = new Series({ interval: MINUTE });
+    s.setHistory(history(60), 0);
+    const view = new TimeframeView(s, 15 * MINUTE);
+    view.get();
+    let seq = 1;
+    for (let i = 0; i < 400; i++) s.applyTrade(trade(seq++, 3600 + i * 3, 100 + (i % 17)));
+    view.get();
+    s.applyTrade(trade(seq + 50, 3600 + 10, 300));
+    s.mergeBars([{ ...bar(3), h: 500 }]);
+    expect(view.get()).toEqual(aggregate(s.all(), 15 * MINUTE));
+  });
+
+  it('finds missing intervals', () => {
+    const g = findGaps([bar(0), bar(1), bar(4)], MINUTE);
+    expect(g).toEqual([{ from: T0 + 2 * MINUTE, to: T0 + 4 * MINUTE, missing: 2 }]);
+  });
+});
+
+describe('Time scale', () => {
+  const ts = () => Object.assign(new TimeScale(), { width: 800, spacing: 10, rightOffset: 0 });
+
+  it('zoom keeps the bar under the cursor in place', () => {
+    const s = ts();
+    const before = s.index(300, 999);
+    s.zoom(2, 300, 999);
+    expect(s.spacing).toBe(20);
+    expect(s.index(300, 999)).toBeCloseTo(before, 9);
+  });
+
+  it('zoom is clamped and ignores garbage', () => {
+    const s = ts();
+    s.zoom(1000, 400, 999);
+    expect(s.spacing).toBe(64);
+    s.zoom(Number.NaN, 400, 999);
+    s.zoom(0, 400, 999);
+    expect(s.spacing).toBe(64);
+  });
+
+  it('appending while looking at the past does not move the view', () => {
+    const s = ts();
+    s.pan(500, 999);
+    const x = s.x(900, 999);
+    s.onAppend(1, 1000);
+    expect(s.x(900, 1000)).toBeCloseTo(x, 9);
+  });
+
+  it('appending at the live edge scrolls with the data', () => {
+    const s = ts();
+    const x = s.x(999, 999);
+    s.onAppend(1, 1000);
+    expect(s.x(1000, 1000)).toBeCloseTo(x, 9);
+  });
+
+  it('cannot pan everything off screen', () => {
+    const s = ts();
+    s.pan(1e9, 999);
+    expect(s.visible(999)).not.toBeNull();
+    s.pan(-1e9, 999);
+    expect(s.visible(999)).not.toBeNull();
+  });
+
+  it('visible range for empty data is null', () => {
+    expect(ts().visible(-1)).toBeNull();
+  });
+});
+
+describe('Price scale', () => {
+  it('maps price to y and back', () => {
+    const p = Object.assign(new PriceScale(), { height: 400 });
+    p.fit(history(10), 0, 9);
+    expect(p.price(p.y(103.7))).toBeCloseTo(103.7, 9);
+    expect(p.y(p.max)).toBeLessThan(p.y(p.min));
+  });
+
+  it('flat data does not divide by zero', () => {
+    const p = Object.assign(new PriceScale(), { height: 400 });
+    p.fit([{ t: 0, o: 5, h: 5, l: 5, c: 5, v: 0 }], 0, 0);
+    expect(Number.isFinite(p.y(5))).toBe(true);
+    expect(p.ticks().length).toBeGreaterThan(0);
+  });
+
+  it('percent mode is anchored at the chosen price', () => {
+    const p = Object.assign(new PriceScale(), { height: 400, anchor: 100 });
+    p.fit(history(20), 0, 19);
+    expect(p.display(110)).toBeCloseTo(10, 9);
+    for (const t of p.ticks()) expect(p.display(t.price)).toBeCloseTo(t.value, 6);
+  });
+
+  it('nice steps', () => {
+    expect([0.13, 1.7, 4, 7, 130].map(niceStep)).toEqual([0.2, 2, 5, 10, 200]);
+  });
+});
