@@ -36,6 +36,8 @@ let themeMode: ThemeMode = (() => {
   return 'auto';
 })();
 const effectiveTheme = () => (themeMode === 'auto' ? (dark.matches ? 'dark' : 'light') : themeMode);
+// The inline script in index.html <head> does the same on load, before the first paint:
+// keep both in sync (storage key 'ml-theme', data-theme, meta color-scheme).
 function applyThemeMode() {
   document.documentElement.dataset.theme = themeMode;
   // An explicit choice is "only" that scheme, so browsers with a forced dark mode

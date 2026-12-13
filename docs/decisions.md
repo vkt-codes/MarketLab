@@ -131,6 +131,7 @@ Alt+click a bar, or use the button, to rescale the axis to percent change from t
   - **Why.** The browser repaints the page's colours itself; the page's CSS and scripts do not see it.
   - **What we tried.** An explicit choice sets `<meta name="color-scheme" content="only light|dark">`, applied before the first paint. That is the standard opt-out, and it was not enough on the device. A forced reload after each change was also tried and rejected: it disrupts the user for an unconfirmed gain.
   - **Workaround.** Turn off the browser's dark mode, and the theme switch works as designed.
+- **One inline script, on purpose.** The demo page has an 8-line script in `<head>` that applies the saved theme before the first paint; a module script runs too late and the page would flash the wrong theme. The library has no inline code. The cost is duplication with `applyThemeMode()` in `demo/main.ts`, and both places point at each other.
 
 ## Proving "no memory leaks"
 

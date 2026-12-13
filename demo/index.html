@@ -6,8 +6,9 @@
 <!-- Tells browsers with their own dark modes (e.g. Samsung Internet) that the page handles both. -->
 <meta name="color-scheme" content="light dark">
 <script>
-  // Before the first paint: apply the saved theme, so there is no flash of the wrong one and
-  // browsers that read color-scheme only while loading (forced dark modes) see the choice.
+  // Before the first paint: apply the saved theme, so there is no flash of the wrong one.
+  // It must be inline: a module script runs after the first paint. Keep in sync with
+  // applyThemeMode() and the 'ml-theme' key in demo/main.ts.
   try {
     var m = localStorage.getItem('ml-theme');
     if (m === 'light' || m === 'dark') {
