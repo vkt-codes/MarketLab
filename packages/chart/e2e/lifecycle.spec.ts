@@ -8,7 +8,10 @@ const probe = () => {
   const w = window as unknown as Record<string, unknown>;
   const live = { listeners: new Set<object>(), intervals: new Set<number>(), frames: new Set<number>(), observers: new Set<object>() };
   w.__probe = live;
+  // Originals are kept to be called with .call(this, ...), so unbinding is intended here.
+  // eslint-disable-next-line @typescript-eslint/unbound-method
   const add = EventTarget.prototype.addEventListener;
+  // eslint-disable-next-line @typescript-eslint/unbound-method
   const remove = EventTarget.prototype.removeEventListener;
   const keyOf = (t: EventTarget, type: string, fn: unknown) => ({ t, type, fn });
   const all: { t: EventTarget; type: string; fn: unknown; entry: object }[] = [];
