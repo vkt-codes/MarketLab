@@ -13,8 +13,14 @@ test('demo survives duplicates and a disconnect, and switches to Arabic RTL', as
 
   const dupes = async () => Number((await counter('Duplicates ignored').innerText()).replace(/\D/g, ''));
   // Trades already covered by the loaded history also count as duplicates: measure the increase.
-  await page.waitForTimeout(1500);
-  const before = await dupes();
+  // Wait until the startup duplicates settle (two equal readings 2 s apart).
+  let before = await dupes();
+  for (let i = 0; i < 10; i++) {
+    await page.waitForTimeout(2000);
+    const now = await dupes();
+    if (now === before) break;
+    before = now;
+  }
   await page.check('#duplicates');
   await expect.poll(dupes, { timeout: 30_000 }).toBeGreaterThanOrEqual(before + 2);
 
@@ -23,6 +29,31 @@ test('demo survives duplicates and a disconnect, and switches to Arabic RTL', as
   await expect(page.locator('#status')).toHaveAttribute('data-state', 'live', { timeout: 10_000 });
   // The fault toggle survives the reconnect (re-sent on the new connection).
   await expect(page.locator('#duplicates')).toBeChecked();
+
+  // Feature C: Alt+click a bar switches the axis to percent from that bar; the button turns it off.
+  // Desktop: Alt+click a bar. Phone: long-press (crosshair), then the button.
+  const box = (await page.locator('#chart').boundingBox())!;
+  const x = box.x + box.width * 0.5;
+  const y = box.y + box.height * 0.4;
+  if (test.info().project.name === 'mobile') {
+    await page.evaluate(async ([px, py]) => {
+      const el = document.querySelector('#chart [role="img"]')!;
+      const opts = { pointerId: 7, pointerType: 'touch', clientX: px, clientY: py, bubbles: true, isPrimary: true };
+      el.dispatchEvent(new PointerEvent('pointerdown', opts));
+      await new Promise((r) => setTimeout(r, 450));
+      el.dispatchEvent(new PointerEvent('pointerup', opts));
+    }, [x, y]);
+    await page.click('#pct');
+  } else {
+    await page.mouse.move(x, y);
+    await page.keyboard.down('Alt');
+    await page.mouse.click(x, y);
+    await page.keyboard.up('Alt');
+  }
+  await expect(page.locator('#pct')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#pct')).toHaveText('Back to prices');
+  await page.click('#pct');
+  await expect(page.locator('#pct')).toHaveAttribute('aria-pressed', 'false');
 
   await page.selectOption('#lang', 'ar');
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');

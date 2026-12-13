@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aggregate, findGaps, MINUTE, niceStep, PriceScale, Series, TimeframeView, TimeScale, type Bar, type Trade } from '../src/core/index.ts';
+import { aggregate, ChartModel, findGaps, MINUTE, niceStep, PriceScale, Series, TimeframeView, TimeScale, type Bar, type Trade } from '../src/core/index.ts';
 
 const T0 = Date.UTC(2026, 11, 13, 12, 0);
 const bar = (i: number, c = 100 + i): Bar => ({ t: T0 + i * MINUTE, o: c, h: c + 1, l: c - 1, c, v: 10 });
@@ -220,5 +220,61 @@ describe('Price scale', () => {
 
   it('nice steps', () => {
     expect([0.13, 1.7, 4, 7, 130].map(niceStep)).toEqual([0.2, 2, 5, 10, 200]);
+  });
+});
+
+describe('ChartModel (platform-free, no DOM)', () => {
+  const model = (n = 120) => {
+    const m = new ChartModel();
+    m.setLayout({ width: 800, height: 400, axisRight: 60, axisBottom: 28 });
+    m.setHistory(history(n), 0);
+    return m;
+  };
+
+  it('feature C: percent mode anchored at the clicked bar reads 0% there', () => {
+    const m = model();
+    const f0 = m.frame(T0);
+    const c = f0.candles[f0.candles.length - 10];
+    m.anchorAtX(c.x);
+    const f = m.frame(T0);
+    expect(f.percent).toBe(true);
+    expect(f.anchor?.x).toBeCloseTo(c.x, 6);
+    const anchorBar = m.bars().find((b) => b.t === m.anchorTime)!;
+    expect(m.price.display(anchorBar.c)).toBeCloseTo(0, 9);
+    m.anchorAtX(null);
+    expect(m.frame(T0).percent).toBe(false);
+  });
+
+  it('feature A: gaps on screen and the stale flag come out in the frame', () => {
+    const m = new ChartModel({ staleAfter: 5000 });
+    m.setLayout({ width: 800, height: 400, axisRight: 60, axisBottom: 28 });
+    m.setHistory([...history(50), ...history(60).slice(55)], 0);
+    m.applyTrade(trade(1, 60 * 60, 120), T0);
+    const fresh = m.frame(T0 + 1000);
+    expect(fresh.gaps).toHaveLength(1);
+    expect(fresh.gaps[0].missing).toBe(5);
+    expect(fresh.stale).toBe(false);
+    expect(m.frame(T0 + 6000).stale).toBe(true);
+  });
+
+  it('feature B: intra-bar path from base bars inside a 15m bar', () => {
+    const m = model(120);
+    m.setTimeframe('15m');
+    const bar = m.bars()[2];
+    const p = m.intraPath(bar);
+    expect(p.source).toBe('bars');
+    expect(p.points.length).toBe(16);
+    expect(p.points[p.points.length - 1].p).toBe(bar.c);
+  });
+
+  it('timeframe switch keeps the same moment at the right edge when looking at the past', () => {
+    const m = model(600);
+    m.pan(2000);
+    const before = m.frame(T0);
+    const rightT = m.bars()[Math.round(m.time.index(before.plot.w, m.bars().length - 1) - 0.5)].t;
+    m.setTimeframe('5m');
+    const after = m.frame(T0);
+    const rightT2 = m.bars()[Math.round(m.time.index(after.plot.w, m.bars().length - 1) - 0.5)].t;
+    expect(Math.abs(rightT2 - rightT)).toBeLessThanOrEqual(5 * MINUTE);
   });
 });

@@ -229,15 +229,28 @@ export class CanvasRenderer {
       }
     }
 
-    // Percent anchor (feature C).
+    // Percent anchor (feature C): a dashed line and a "0% here" tag at the top.
     if (f.anchor) {
+      const ax = Math.round(f.anchor.x) + 0.5;
       ctx.strokeStyle = t.accent;
       ctx.setLineDash([2, 3]);
       ctx.beginPath();
-      ctx.moveTo(Math.round(f.anchor.x) + 0.5, 0);
-      ctx.lineTo(Math.round(f.anchor.x) + 0.5, plot.h);
+      ctx.moveTo(ax, 0);
+      ctx.lineTo(ax, plot.h);
       ctx.stroke();
       ctx.setLineDash([]);
+      ctx.direction = this.opts.dir;
+      const label = this.opts.labels.anchor;
+      const w = ctx.measureText(label).width + 12;
+      const lx = Math.min(Math.max(ax - w / 2, 2), plot.w - w - 2);
+      ctx.fillStyle = t.accent;
+      ctx.fillRect(lx, 26, w, 18);
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, lx + w / 2, 35);
+      ctx.textBaseline = 'alphabetic';
+      ctx.direction = 'ltr';
     }
 
     // Last price line.
