@@ -2,7 +2,53 @@
 
 Every significant choice made while building MarketLab Chart: what we picked, what we rejected, why, and what it cost us. The last section lists things that did not work the first time and how we found them.
 
-Research behind the feature choices: [research.md](research.md).
+Research behind the feature choices: [research.md](research.md). Porting the core to Flutter: [porting-flutter.md](porting-flutter.md).
+
+## The short version
+
+- **The bet.** The brief grades live data, edge cases, cleanup and portability, and research showed that this is exactly where existing tools push work onto the app (throwing on out-of-order updates, hiding gaps, no feed-age signal). So we chose depth over breadth: a small, strict core that is provably correct under a misbehaving feed, then three features built on that core that existing tools lack.
+- **The shape.** A platform-free core (types → math → data → state) produces a plain `Frame`. A Canvas 2D renderer draws it, and an input layer turns gestures into core commands. `createChart()` wires them up. The layer directions, zero dependencies and the absence of DOM in the core are enforced by the compiler, lint and tests, not by convention.
+- **The proof style.** Claims come with a test, and the important tests were checked by planting the bug they should catch (decisions D1, D16; items 13 and 18 below).
+
+### Index
+
+| | Decision | Section |
+|---|---|---|
+| D1 | Three layers; the core cannot reach the platform | Architecture |
+| D2 | Zero runtime dependencies, no framework | Architecture |
+| D3 | Index-based time axis measured from the last bar | Architecture |
+| D4 | Timeframes aggregated in the core from 1-minute bars | Architecture |
+| D5 | Explicit, order-independent update rules | Architecture |
+| D6 | A correction is a price change; volume-only is a silent fill | Architecture |
+| D7–D10 | Focus on trust; features A (data trust), B (inside a candle), C (percent from any bar) | Product features |
+| D18 | One series, three ways to draw it; two ways to feed it live | Product features |
+| D19 | `describe()`: the chart, readable by machines | Product features |
+| D11–D14 | Two data sources, one upstream connection, key on the server, per-connection faults | Data sources |
+| D17 | Pinned crosshair; claiming touch gestures explicitly | Touch |
+| D16 | Proving "no memory leaks" | Leaks |
+| D15 | One container: Nginx and the stand | Deployment |
+| | Decisions we reversed | below |
+| | What did not work the first time | below |
+
+### Every feature, and why it is there
+
+| Feature | The pain or requirement behind it | Where it is proven |
+|---|---|---|
+| History + live trades with verdicts (`pushTrades`) | brief: live stream with duplicates and out-of-order data; LWC throws on older updates (#592) | order-independence test (300 shuffled trades, 4 seeds); checklist e2e: chart equals the server with no backfill |
+| Whole-bar live updates (`pushBars`) | kline feeds and test harnesses send bars, not trades | unit tests (replace, duplicate, rollback guard); e2e from a plain script |
+| Backfill by merge (`mergeBars`, `seqGap`, `needOlder`) | brief: reconnects and missing data; LWC needs a full `setData` reload to prepend (#1341) | checklist e2e: drops + reconnect repaired; idempotency unit test |
+| Timeframes 1m–1d from one base series | brief: timeframe switching; consistency across switches | checklist e2e: every timeframe equals the server aggregation |
+| Anchored zoom, pan that stays put, zoom-out floor | brief: scales consistent across zoom and pan; LWC fixed a time-scale jump during drag in 5.3.0 | time-scale unit tests; checklist e2e (anchor bar fixed, 60 Hz) |
+| Crosshair with OHLC legend | brief: crosshair and hover inspection | checklist e2e: the bar under the pointer, cleared on leave |
+| A. Data-trust layer (gaps, stale, lost, corrected) | LWC gap option open since 2021 (#699); no feed-age indicator found in LWC or TradingView | model tests; checklist e2e finds the 12-minute halt |
+| B. Price path inside a candle | not built into TradingView or LWC; workarounds need a lower timeframe | model test; visible in the demo on 15m and above |
+| C. Percent from any bar | LWC and TradingView anchor percent at the first visible bar only | model test; e2e on desktop (Alt+click) and touch (long-press + button) |
+| Touch: pan, pinch, pinned crosshair | brief: touch and mobile; LWC took several releases to get touch right | e2e with touch pointer events, checked by disabling pinch |
+| `setSeries` (candles, line, area, volume) | brief: "setting series" | e2e from a plain script; visual check |
+| `describe()` | a canvas is opaque to agents, tests and assistive tech | unit tests (values, empty chart, no internal references); e2e |
+| `destroy()` that leaves nothing | brief: clean up every listener, loop and timer | CDP leak tests, checked with a planted leak |
+| Localization (en, ru, ar with RTL) | the brief's audience is international; RTL breaks layouts that were not built for it | e2e switches to Arabic: RTL with no sideways scroll |
+| Fault panel on the stand | the brief's demo criteria (reconnects, duplicates, out-of-order, gaps) need a way to cause them on purpose | stand tests: faults are per connection; WebSocket policy |
 
 ## Architecture
 
@@ -68,11 +114,20 @@ Research behind the feature choices: [research.md](research.md).
   - Lost messages (a seq jump) are tracked and reported, so the app can backfill.
   - History merges are idempotent, so a backfill can be repeated safely.
   - Memory for bars, ticks and seen sequence numbers is bounded.
+- **Alternatives considered.**
+  - *Reject late updates* (what LWC does). Simplest, but the app then has to reorder, which is the job the brief gives the library.
+  - *A reorder buffer* that waits N ms before applying. It adds latency to every trade and still fails for anything later than N.
+  - *Replace the bar on every trade.* Wrong when trades arrive out of order.
+
+  The chosen rule (open from the earliest, close from the latest) is order-independent with no waiting.
 
 ### D6. A correction is a price change; a volume-only change is a silent fill
 
 - **Choice.** When merged history changes a bar's prices, the bar is highlighted as corrected. When only volume changes, it updates silently.
 - **Why.** The Twelve Data price stream has no trade sizes, so the server's periodic REST reconciliation fills in volume. Treating that as a correction would make every bar flash, which is noise rather than information.
+- **Alternatives considered.**
+  - *Highlight every changed bar.* That was the first rule. While wiring Twelve Data we saw that every REST reconciliation changes the volume of every live-built bar, so it would have flashed constantly. We changed it before it shipped.
+  - *Never highlight.* That hides real corrections, which feature A exists to show.
 
 ## Product features (research first, then build)
 
@@ -87,16 +142,26 @@ The brief grades live updates, reconnects, duplicates, out-of-order data and mis
 - **Lost messages** show "N updates lost, refilling" until the backfill lands.
 - **Corrected bars** get a fading outline.
 - **Heartbeats stop when the upstream dies,** so a dead Twelve Data connection shows as stale instead of looking healthy.
+- **Alternatives considered.**
+  - *Time-based x axis,* so gaps show as empty space. Rejected because weekends and halts would then dominate the screen (D3).
+  - *A connection-status dot only* (what most apps do). It says the socket is open, not that data is flowing, and the gap between the two is exactly what misleads traders.
 
 ### D9. Feature B: the price path inside a candle
 
 - **What.** Hovering or long-pressing a candle shows how price moved inside it. The path comes from trades when we have them, and from 1m bars inside a higher-timeframe candle otherwise.
 - **Why.** We found no built-in equivalent. TradingView's workarounds (Bar Replay, Bar Magnifier, Pine's `request.security_lower_tf`) all need a lower timeframe.
 - **Honesty.** The inset says which source it used, or "No intra-bar data".
+- **Alternatives considered.**
+  - *Switch to a lower timeframe on click.* That loses the context the user was looking at.
+  - *Store every tick forever.* Unbounded memory. Ticks are kept for recent bars only, and older bars use 1-minute bars.
 
 ### D10. Feature C: percent change from any chosen bar
 
 Alt+click a bar, or use the button, to rescale the axis to percent change from that bar. Both Lightweight Charts and TradingView anchor percent mode at the first visible bar only (research.md).
+
+- **Alternatives considered.**
+  - *A range-measure tool* (drag to see change %). TradingView already has it (Shift+click), so it would not be "missing", and we dropped it after research.
+  - *Plain click to anchor.* Clicking is too easy to do by accident while panning, hence Alt+click, and on touch a long-press followed by the button.
 
 ### D18. One series, three ways to draw it; two ways to feed it live
 
@@ -137,24 +202,34 @@ Both give the same verdicts.
   - Both emit the same messages: sequence numbers are assigned by our server, and prices are decimal strings.
   - The chart does not know which source it is drawing.
 - **Why.** Real data convinces; reproducible faults prove robustness. The first plan was simulation only, and it changed when real-data access was granted.
+- **Alternatives considered.**
+  - *Live only.* Faults cannot be reproduced on demand, and the demo depends on market hours and the network.
+  - *Recorded live data replayed.* Realistic, but still not breakable on demand, and it would take time we spent on correctness.
 
 ### D12. One upstream connection, fanned out
 
 - **Choice.** The server holds exactly one WebSocket to Twelve Data for all symbols and fans it out to any number of browsers. History is fetched once and served from the server's cache.
 - **Why.** The plan allows 3 connections per key, so a per-user connection would break at the fourth visitor. A test opens 10 clients and asserts 1 upstream connection. Another test asserts that a reconnect never opens a second one.
 - **Also.** Client history requests cost no API credits (tested). The server reconciles with REST every 5 minutes.
+- **Alternatives considered.**
+  - *Browser connects to Twelve Data directly.* That breaks at 3 viewers and exposes the key (D13).
+  - *One upstream connection per symbol.* That uses the 3-connection budget on 3 symbols.
 
 ### D13. The API key never reaches the browser
 
 - **Choice.** The key lives in the server environment (`.env` locally, a secret variable in the deployment). It is sent in headers, never in URLs, because URLs end up in logs (tested).
 - **Why.** Nothing in client-side code can be protected. We do not pretend otherwise, so the key is not there.
 - **Without a key** Live is reported as unavailable with the reason, and the simulation keeps working. A judge without a key can still run everything.
+- **Alternative considered.** *Key in the URL* (`?apikey=`), as the Twelve Data docs show first. Rejected: URLs end up in proxy and server logs, and Twelve Data also accepts the key in a header.
 
 ### D14. Faults are per connection
 
 - **Choice.** Fault toggles (duplicates, reordering, drops) and actions (disconnect, silence) travel on the visitor's own WebSocket and affect only that connection. "Trading halt" and "bar correction" change the shared simulated market, and the UI says so.
 - **Why.** On a public link, a global fault switch would let one visitor break the demo for everyone, judges included.
 - **Limits.** Max 200 browser connections (close code 1013 above that), and one fault action per second per connection.
+- **Alternatives considered.**
+  - *A global fault switch over HTTP.* That was the first version, and it is wrong for a public link.
+  - *Per-visitor state keyed by a cookie.* More moving parts than putting the controls on the socket the faults apply to.
 
 ## Touch on real phones
 
@@ -170,6 +245,9 @@ Both give the same verdicts.
   - **Why.** The browser repaints the page's colours itself; the page's CSS and scripts do not see it.
   - **What we tried.** An explicit choice sets `<meta name="color-scheme" content="only light|dark">`, applied before the first paint. That is the standard opt-out, and it was not enough on the device. A forced reload after each change was also tried and rejected: it disrupts the user for an unconfirmed gain.
   - **Workaround.** Turn off the browser's dark mode, and the theme switch works as designed.
+- **Alternatives considered for touch.**
+  - *`touch-action: none`* (what LWC documents). Every gesture belongs to the chart, but the page can no longer be scrolled over it, which traps users on phones.
+  - *Long-press shows the crosshair only while held.* That was the first version; it is hard to read with a finger covering the chart.
 - **One inline script, on purpose.** The demo page has an 8-line script in `<head>` that applies the saved theme before the first paint; a module script runs too late and the page would flash the wrong theme. The library has no inline code. The cost is duplication with `applyThemeMode()` in `demo/main.ts`, and both places point at each other.
 
 ## Proving "no memory leaks"
@@ -181,6 +259,7 @@ Both give the same verdicts.
   - **200 create → load (2000 bars) → destroy cycles.** Heap went from 1.6 to 1.7 MB, DOM nodes stayed at 30 and event listeners at 14.
   - **12 s of a live stream at 20× the brief's rate, with hover and zoom.** Heap went from 2.8 to 2.9 MB; frames p50/p95/p99 were 16.7/16.8/16.8 ms (steady 60 Hz).
 - **The test was checked against real leaks.** With the interval left running in `destroy()`, it fails loudly: heap 4.3 → 56.8 MB, nodes 60 → 660, listeners 24 → 224. A test that cannot fail proves nothing.
+- **Alternative considered.** *Watch heap size over a long run.* Noisy (GC timing) and slow to show small leaks. Structural bounds plus forced-GC DOM and listener counters give a clear yes or no in seconds.
 
 ## Packaging and deployment
 
@@ -197,6 +276,27 @@ Both give the same verdicts.
   - The Nginx config is tested at build time.
   - Requests are rate-limited per IP on `/api`.
   - The API key comes from the platform's secret variables.
+
+## Decisions we reversed
+
+Choices we made, used, and then changed, with the reason.
+
+| First decision | Changed to | Why |
+|---|---|---|
+| React + Tailwind + Lightweight Charts (the stack prepared before the brief) | plain TS + CSS, our own renderer | the brief forbids third-party charting libraries and heavy frameworks |
+| Simulation as the only data source | Twelve Data live + simulation (D11) | real-data access was granted; the simulation stays for reproducible faults |
+| One global fault switch over HTTP | faults per connection over the visitor's socket (D14) | a public link would let one visitor break the demo for everyone |
+| Every changed bar highlighted as corrected | price changes only; volume refills silent (D6) | REST reconciliation refills the volume of every live bar, so they would have flashed constantly (changed before shipping) |
+| Crosshair only while the finger is down | pinned by long-press, tap to remove (D17) | testing on a real phone: values are hard to read under a finger |
+| Alt+click as the only way to set the percent anchor | also long-press + button (D10) | phones have no Alt; caught by the mobile e2e run |
+| Timeframe buttons and settings in the header | timeframes above the chart, language and theme in a settings dialog | testing on a phone: the header wrapped, and the buttons were far from the chart |
+| Maximum bar width 64 px | 200 px, with the start view and the zoom-out floor from one formula (D3) | zoom was locked on 1d with a week of data |
+| 2 days of history (30 days also considered) | 7 days (D4) | 1d showed 3 candles; 30 days cost start time and about 2.5 MB on a phone |
+| Reload the page after a theme change in Samsung Internet | dropped, documented as a known limitation | it disrupts the user for an unconfirmed gain |
+| Nginx and the API in two containers (the earlier sandbox) | one container (D15) | Railway runs one container per service; cross-service DNS was a risk near the deadline |
+| A lint rule limiting `../` depth | a test that resolves real import paths | the core got nested layers; the rule became wrong, and the test is exact |
+| `aggregate.ts` sharing a helper with the store | a pure `math/search.ts` | math depended on data; found while making layers explicit (D1) |
+| An MCP server for AI agents (considered) | `describe()` only (D19) | not a library feature; time was better spent on correctness |
 
 ## What did not work the first time
 
