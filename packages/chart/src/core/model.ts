@@ -1,0 +1,354 @@
+import { findGaps, TimeframeView } from './aggregate.ts';
+import { decimalsFor, niceStep, PriceScale } from './price-scale.ts';
+import { Series, type Tick } from './series.ts';
+import { timeTicks, TimeScale, type TimeTick } from './time-scale.ts';
+import { TIMEFRAMES, type Bar, type Gap, type Timeframe, type Trade, type TradeVerdict } from './types.ts';
+
+export interface ModelOptions {
+  /** Base interval of history and live bars (ms). Default 1 minute. */
+  baseInterval?: number;
+  timeframe?: Timeframe;
+  /** No live event for this long = the feed is shown as stale (ms). Default 5000. */
+  staleAfter?: number;
+  /** How long a revised bar stays highlighted (ms). Default 4000. */
+  revisedFor?: number;
+  maxBars?: number;
+}
+
+/** Everything the renderer needs for one frame. Plain data, platform-independent. */
+export interface Frame {
+  width: number;
+  height: number;
+  /** Plot rectangle (candles); volume sits in its lower part. */
+  plot: { x: number; y: number; w: number; h: number };
+  volumeTop: number;
+  spacing: number;
+  candles: { x: number; o: number; h: number; l: number; c: number; v: number; up: boolean; revised: number }[];
+  /** Missing intervals on screen: x between the two bars around the hole. */
+  gaps: { x: number; missing: number; from: number; to: number }[];
+  priceTicks: { y: number; value: number }[];
+  priceDecimals: number;
+  timeTicks: { x: number; t: number; day: boolean }[];
+  last: { y: number; price: number; up: boolean } | null;
+  /** Milliseconds since the last live event, or null if there was none yet. */
+  staleMs: number | null;
+  stale: boolean;
+  /** Lost live messages not yet covered by history. */
+  lostUpdates: number;
+  percent: boolean;
+  anchor: { x: number; price: number } | null;
+  crosshair: Crosshair | null;
+  empty: boolean;
+}
+
+export interface Crosshair {
+  x: number;
+  y: number;
+  price: number;
+  bar: Bar | null;
+  index: number;
+  /** Intra-bar price path (feature B), in plot coordinates of a small inset. */
+  path: IntraPath | null;
+}
+
+export interface IntraPath {
+  /** Points as fractions: tx in [0,1] across the bar duration, py = price. */
+  points: { tx: number; p: number }[];
+  source: 'ticks' | 'bars' | 'none';
+  hi: number;
+  lo: number;
+}
+
+export interface Layout {
+  width: number;
+  height: number;
+  /** Space reserved for the price axis (right) and time axis (bottom). */
+  axisRight: number;
+  axisBottom: number;
+}
+
+/**
+ * Chart state machine. Owns the data, the scales and the interaction state, and
+ * produces a Frame. It never touches the platform: time comes in as `now`.
+ */
+export class ChartModel {
+  readonly series: Series;
+  readonly time = new TimeScale();
+  readonly price = new PriceScale();
+  private view: TimeframeView;
+  private tf: Timeframe;
+  private layoutBox: Layout = { width: 0, height: 0, axisRight: 64, axisBottom: 28 };
+  private pointer: { x: number; y: number } | null = null;
+  private lastEventAt: number | null = null;
+  private anchorT: number | null = null;
+  private readonly staleAfter: number;
+  private readonly revisedFor: number;
+  private lastBarT: number | null = null;
+  /** Base bar time -> when it was corrected by history (feature A highlight). */
+  private revised = new Map<number, number>();
+
+  constructor(opts: ModelOptions = {}) {
+    this.series = new Series({ interval: opts.baseInterval ?? TIMEFRAMES['1m'], maxBars: opts.maxBars });
+    this.tf = opts.timeframe ?? '1m';
+    this.view = new TimeframeView(this.series, Math.max(TIMEFRAMES[this.tf], this.series.interval));
+    this.staleAfter = opts.staleAfter ?? 5000;
+    this.revisedFor = opts.revisedFor ?? 4000;
+  }
+
+  get timeframe(): Timeframe {
+    return this.tf;
+  }
+
+  bars(): readonly Bar[] {
+    return this.view.get();
+  }
+
+  setLayout(l: Layout): void {
+    this.layoutBox = { ...l };
+    this.time.width = Math.max(0, l.width - l.axisRight);
+    this.price.top = 8;
+    this.price.height = Math.max(0, l.height - l.axisBottom - 8);
+    this.time.clamp(this.bars().length - 1);
+  }
+
+  setHistory(bars: readonly Bar[], lastSeq?: number): number {
+    const n = this.series.setHistory(bars, lastSeq);
+    this.anchorT = null;
+    this.time.rightOffset = 3;
+    this.syncAppend(true);
+    return n;
+  }
+
+  mergeBars(bars: readonly Bar[], lastSeq: number | undefined, now: number): number {
+    const n = this.series.mergeBars(bars, lastSeq);
+    for (const t of this.series.lastRevised) this.revised.set(t, now);
+    this.syncAppend();
+    return n;
+  }
+
+  applyTrade(tr: Trade, now: number): TradeVerdict {
+    const v = this.series.applyTrade(tr);
+    if (v === 'applied' || v === 'late' || v === 'duplicate') this.lastEventAt = now;
+    this.syncAppend();
+    return v;
+  }
+
+  /** Mark the feed as alive without data (heartbeat). */
+  heartbeat(now: number): void {
+    this.lastEventAt = now;
+  }
+
+  /** Keep the view stable when bars appear at the end (or follow the live edge). */
+  private syncAppend(reset = false): void {
+    const bars = this.bars();
+    const last = bars[bars.length - 1];
+    if (reset) {
+      this.lastBarT = last ? last.t : null;
+      this.time.clamp(bars.length - 1);
+      return;
+    }
+    let appended = 0;
+    if (last && this.lastBarT !== null && last.t > this.lastBarT) {
+      // Count bars that are newer than the previous last bar.
+      for (let i = bars.length - 1; i >= 0 && bars[i].t > this.lastBarT; i--) appended++;
+    }
+    // Bars inserted before the previous last bar shift nothing on screen (we measure from the end).
+    this.time.onAppend(appended, bars.length - 1);
+    this.lastBarT = last ? last.t : null;
+  }
+
+  setTimeframe(tf: Timeframe): void {
+    if (tf === this.tf) return;
+    const before = this.bars();
+    const r = this.time.visible(before.length - 1);
+    const rightT = r ? before[r.to].t : null;
+    const following = this.time.following();
+    const offset = this.time.rightOffset;
+    this.tf = tf;
+    this.view = new TimeframeView(this.series, Math.max(TIMEFRAMES[tf], this.series.interval));
+    const after = this.bars();
+    if (following || rightT === null) {
+      this.time.rightOffset = Math.max(offset, 0);
+      this.time.clamp(after.length - 1);
+    } else {
+      // Keep the same moment at the right edge.
+      let i = after.length - 1;
+      while (i > 0 && after[i].t > rightT) i--;
+      this.time.alignRight(i, after.length - 1);
+    }
+    this.syncAppend(true);
+  }
+
+  pan(dx: number): void {
+    this.time.pan(dx, this.bars().length - 1);
+  }
+
+  zoom(factor: number, x: number): void {
+    this.time.zoom(factor, x, this.bars().length - 1);
+  }
+
+  /** Back to the live edge. */
+  reset(): void {
+    this.time.rightOffset = 3;
+    this.time.clamp(this.bars().length - 1);
+  }
+
+  setPointer(p: { x: number; y: number } | null): void {
+    this.pointer = p;
+  }
+
+  /** Percent mode anchored at the bar under x (feature C). null = absolute prices. */
+  anchorAtX(x: number | null): void {
+    if (x === null) {
+      this.anchorT = null;
+      return;
+    }
+    const bars = this.bars();
+    const i = Math.round(this.time.index(x, bars.length - 1) - 0.5);
+    const b = bars[Math.max(0, Math.min(bars.length - 1, i))];
+    this.anchorT = b ? b.t : null;
+  }
+
+  setAnchorTime(t: number | null): void {
+    this.anchorT = t;
+  }
+
+  get anchorTime(): number | null {
+    return this.anchorT;
+  }
+
+  /** Is the left edge of the data on screen (time to load older history)? */
+  needsOlder(): boolean {
+    const r = this.time.visible(this.bars().length - 1);
+    return !!r && r.from <= 2;
+  }
+
+  frame(now: number): Frame {
+    const { width, height, axisRight, axisBottom } = this.layoutBox;
+    const plot = { x: 0, y: 0, w: Math.max(0, width - axisRight), h: Math.max(0, height - axisBottom) };
+    const bars = this.bars();
+    const last = bars.length - 1;
+    const r = this.time.visible(last);
+    const staleMs = this.lastEventAt === null ? null : Math.max(0, now - this.lastEventAt);
+    const base: Frame = {
+      width, height, plot, volumeTop: plot.h * 0.8, spacing: this.time.spacing,
+      candles: [], gaps: [], priceTicks: [], priceDecimals: 2, timeTicks: [], last: null,
+      staleMs, stale: staleMs !== null && staleMs > this.staleAfter,
+      lostUpdates: this.series.seqGaps().reduce((n, g) => n + g.to - g.from + 1, 0),
+      percent: this.anchorT !== null, anchor: null, crosshair: null, empty: !r,
+    };
+    if (!r) return base;
+
+    const anchorBar = this.anchorT === null ? undefined : bars.find((b) => b.t === this.anchorT);
+    this.price.anchor = anchorBar ? anchorBar.c : null;
+    this.price.fit(bars, r.from, r.to);
+    // Volume takes the lower 20% of the plot: scale prices into the upper part.
+    this.price.height = plot.h * 0.8 - 8;
+
+    let maxV = 0;
+    for (let i = r.from; i <= r.to; i++) maxV = Math.max(maxV, bars[i].v);
+    const volH = plot.h * 0.2;
+    for (let i = r.from; i <= r.to; i++) {
+      const b = bars[i];
+      const rev = this.revisedLevel(b.t, now);
+      base.candles.push({
+        x: this.time.x(i, last),
+        o: this.price.y(b.o), h: this.price.y(b.h), l: this.price.y(b.l), c: this.price.y(b.c),
+        v: maxV > 0 ? (b.v / maxV) * volH : 0,
+        up: b.c >= b.o,
+        revised: rev,
+      });
+    }
+
+    const interval = this.view.interval;
+    for (const g of findGaps(bars, interval, r.from, r.to)) {
+      const i = bars.findIndex((b) => b.t === g.to);
+      if (i > 0) base.gaps.push({ x: this.time.x(i - 0.5, last), missing: g.missing, from: g.from, to: g.to });
+    }
+
+    const ticks = this.price.ticks();
+    base.priceTicks = ticks.map((t) => ({ y: this.price.y(t.price), value: t.value }));
+    const step = ticks.length > 1 ? Math.abs(ticks[1].value - ticks[0].value) : niceStep(this.price.max - this.price.min);
+    base.priceDecimals = decimalsFor(step);
+    base.timeTicks = timeTicks((i) => bars[i].t, r.from, r.to, interval, this.time.spacing).map((t: TimeTick) => ({
+      x: this.time.x(t.index, last), t: t.t, day: t.day,
+    }));
+
+    const lb = bars[last];
+    base.last = { y: this.price.y(lb.c), price: lb.c, up: lb.c >= lb.o };
+    if (anchorBar) {
+      const ai = bars.indexOf(anchorBar);
+      base.anchor = { x: this.time.x(ai, last), price: anchorBar.c };
+    }
+
+    if (this.pointer && this.pointer.x >= 0 && this.pointer.x <= plot.w && this.pointer.y >= 0 && this.pointer.y <= plot.h) {
+      const fi = Math.round(this.time.index(this.pointer.x, last) - 0.5);
+      const bar = fi >= 0 && fi <= last ? bars[fi] : null;
+      base.crosshair = {
+        x: bar ? this.time.x(fi, last) : this.pointer.x,
+        y: this.pointer.y,
+        price: this.price.price(this.pointer.y),
+        bar,
+        index: fi,
+        path: bar ? this.intraPath(bar) : null,
+      };
+    }
+    return base;
+  }
+
+  /**
+   * Feature B: how price moved inside one bar. From recent trades when we have them,
+   * otherwise from the base bars inside a higher-timeframe bar.
+   */
+  intraPath(bar: Bar): IntraPath {
+    const dur = this.view.interval;
+    const ticks: Tick[] = this.series.ticksIn(bar.t, bar.t + dur);
+    if (ticks.length >= 2) {
+      return {
+        points: ticks.map((k) => ({ tx: (k.t - bar.t) / dur, p: k.p })),
+        source: 'ticks', hi: bar.h, lo: bar.l,
+      };
+    }
+    if (dur > this.series.interval) {
+      const inner = this.view.baseBarsOf(bar.t);
+      if (inner.length >= 2) {
+        const step = this.series.interval / dur;
+        const points = [{ tx: 0, p: inner[0].o }];
+        for (const b of inner) points.push({ tx: (b.t - bar.t) / dur + step, p: b.c });
+        return { points, source: 'bars', hi: bar.h, lo: bar.l };
+      }
+    }
+    return { points: [], source: 'none', hi: bar.h, lo: bar.l };
+  }
+
+  /** 1 right after a correction, fading to 0 over `revisedFor`. */
+  private revisedLevel(t: number, now: number): number {
+    if (this.revised.size === 0 || this.revisedFor <= 0) return 0;
+    const end = t + this.view.interval;
+    let level = 0;
+    for (const [bt, at] of this.revised) {
+      const age = now - at;
+      if (age > this.revisedFor) {
+        this.revised.delete(bt);
+        continue;
+      }
+      if (bt >= t && bt < end) level = Math.max(level, 1 - age / this.revisedFor);
+    }
+    return level;
+  }
+
+  /** True while some highlight is fading (the renderer keeps animating). */
+  animating(): boolean {
+    return this.revised.size > 0;
+  }
+
+  stats() {
+    return { ...this.series.stats, bars: this.series.length, seqGaps: this.series.seqGaps(), confirmedSeq: this.series.confirmedSeq };
+  }
+
+  gapsInView(): Gap[] {
+    const bars = this.bars();
+    const r = this.time.visible(bars.length - 1);
+    return r ? findGaps(bars, this.view.interval, r.from, r.to) : [];
+  }
+}

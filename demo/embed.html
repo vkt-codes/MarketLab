@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MarketLab Chart: plain script embed</title>
+<style>html,body{margin:0;height:100%}#c{height:100%}</style>
+</head>
+<body>
+<!-- No bundler, no framework: the IIFE build exposes window.MarketLabChart. -->
+<div id="c"></div>
+<script src="./marketlab-chart.iife.js"></script>
+<script>
+  const chart = MarketLabChart.createChart(document.getElementById('c'));
+  const MIN = 60000, t0 = Math.floor(Date.now() / MIN) * MIN - 200 * MIN;
+  const bars = Array.from({ length: 200 }, (_, i) => {
+    const o = 100 + Math.sin(i / 9) * 3, c = 100 + Math.sin((i + 1) / 9) * 3;
+    return { t: t0 + i * MIN, o, h: Math.max(o, c) + 0.3, l: Math.min(o, c) - 0.3, c, v: 100 };
+  });
+  chart.setHistory(bars, { lastSeq: 0 });
+  window.__chart = chart; // for the test harness only
+</script>
+</body>
+</html>

@@ -7,10 +7,13 @@
     "node": ">=26.15.0 <27"
   },
   "scripts": {
-    "check": "npm run typecheck && npm run lint && npm test && npm run check:e2e",
+    "check": "npm run typecheck && npm run lint && npm test && npm run build:demo && npm run check:e2e",
     "typecheck": "tsc -p tsconfig.json && tsc -p packages/chart/tsconfig.core.json",
     "lint": "eslint .",
     "test": "vitest run",
+    "build:lib": "vite build packages/chart",
+    "build:demo": "npm run build:lib && vite build demo",
+    "dev": "npm run build:lib && vite demo",
     "check:e2e": "playwright test",
     "bench:response": "node smoke/bench/response.bench.ts",
     "check:compose": "docker compose -f smoke/compose.yaml up --exit-code-from hello && docker compose -f smoke/compose.yaml down"

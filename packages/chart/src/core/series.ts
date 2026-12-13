@@ -60,6 +60,8 @@ export class Series {
   /** Change log: earliest bar time touched at each version (for incremental aggregation). */
   private changes: { v: number; t: number }[] = [];
   private revisedAt = new Map<number, number>();
+  /** Bar times corrected by the most recent mergeBars() call. */
+  lastRevised: number[] = [];
 
   readonly stats: FeedStats = { applied: 0, late: 0, duplicate: 0, invalid: 0, stale: 0, revised: 0 };
 
@@ -164,6 +166,7 @@ export class Series {
     const clean = sanitize(bars, this.interval);
     let changed = 0;
     let minT = Infinity;
+    this.lastRevised = [];
     const now = this.versionNo + 1;
     for (const b of clean) {
       const i = lowerBound(this.bars, b.t, (x) => x.t);
@@ -175,6 +178,7 @@ export class Series {
         this.lastT[i] = b.t;
         this.revisedAt.set(b.t, now);
         this.stats.revised++;
+        this.lastRevised.push(b.t);
       } else {
         this.bars.splice(i, 0, b);
         this.firstT.splice(i, 0, b.t);
