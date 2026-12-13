@@ -267,5 +267,15 @@ function renderCounters() {
 }
 setInterval(renderCounters, 500);
 
+// Test hook, only with ?e2e in the URL: read-only summaries (no raw series), for the
+// checklist tests in packages/chart/e2e.
+if (new URLSearchParams(location.search).has('e2e')) {
+  (window as unknown as Record<string, unknown>).__ml = {
+    describe: () => chart.describe(),
+    stats: () => chart.stats(),
+    feed: () => ({ backfills: feed.backfills, reconnects: feed.reconnects, invalid: feed.invalidMessages }),
+  };
+}
+
 applyLang();
 void loadSources();

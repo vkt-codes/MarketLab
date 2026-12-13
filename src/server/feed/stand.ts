@@ -143,8 +143,9 @@ export async function buildStand(opts: StandOptions = {}) {
         c.silentUntil = now() + 8000;
         break;
       case 'halt':
-        // Sim-only and shared: there is one synthetic market.
-        sim.halt(2 * 60_000 + 5000);
+        // Sim-only. It stops the symbol this connection watches (the market is shared, so
+        // other viewers of that symbol see the halt too).
+        if (c.source === 'sim' && c.symbol) sim.halt(2 * 60_000 + 5000, c.symbol);
         break;
       case 'correction':
         sim.correct();

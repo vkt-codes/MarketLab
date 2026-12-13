@@ -169,9 +169,9 @@ export class Market {
     return { bars: slice.map(toDto), lastSeq: m.seq, more };
   }
 
-  /** Stop trading for `ms` (creates a real gap in the data). */
-  halt(ms: number, now: number): void {
-    for (const m of this.symbols.values()) m.haltUntil = now + ms;
+  /** Stop trading for `ms` (creates a real gap in the data); one symbol or all. */
+  halt(ms: number, now: number, symbol?: SymbolName): void {
+    for (const m of this.symbols.values()) if (!symbol || m.name === symbol) m.haltUntil = now + ms;
   }
 
   correction(symbol: SymbolName) {
@@ -232,9 +232,9 @@ export class SimSource implements FeedSource {
     clearInterval(this.timer);
   }
 
-  /** Sim-only fault: trading stops, so bars are genuinely missing. */
-  halt(ms: number): void {
-    this.market.halt(ms, this.now());
+  /** Sim-only fault: trading in one symbol stops, so its bars are genuinely missing. */
+  halt(ms: number, symbol?: string): void {
+    this.market.halt(ms, this.now(), symbol);
   }
 
   /** Sim-only fault: the "exchange" corrects a recent bar of every symbol. */
