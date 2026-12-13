@@ -1,6 +1,12 @@
 import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 
+const stand = process.env.STAND_URL ?? 'http://127.0.0.1:8787';
+const proxy = {
+  '/api': { target: stand },
+  '/ws': { target: stand.replace('http', 'ws'), ws: true },
+};
+
 export default defineConfig({
   root: import.meta.dirname,
   // The built library is served as static files, so embed.html can load it with a plain <script>.
@@ -15,6 +21,7 @@ export default defineConfig({
       },
     },
   },
-  server: { host: true },
-  preview: { host: true },
+  // The demo stand (src/server/feed) serves /api and /ws; in Docker, Nginx does the same routing.
+  server: { host: true, proxy },
+  preview: { host: true, proxy },
 });

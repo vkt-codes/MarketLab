@@ -1,0 +1,173 @@
+// Connects the chart to the demo stand: history over HTTP, live trades over WebSocket.
+// Every incoming message is validated before use; reconnects and lost messages are
+// repaired by an idempotent history backfill (mergeBars), so the chart never needs a reload.
+import { Value } from 'typebox/value';
+import type { Bar, Chart } from '../packages/chart/src/index.ts';
+import { HistoryResponseSchema, ServerMsgSchema, type BarDto, type SymbolName } from '../src/shared/feed.ts';
+
+export type FeedStatus = 'connecting' | 'live' | 'reconnecting' | 'offline';
+
+const MIN = 60_000;
+
+const toBar = (b: BarDto): Bar => ({ t: b.t, o: Number(b.o), h: Number(b.h), l: Number(b.l), c: Number(b.c), v: Number(b.v) });
+
+export class FeedClient {
+  private ws: WebSocket | null = null;
+  private retry = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private gapTimer: ReturnType<typeof setTimeout> | undefined;
+  private lastTradeT = 0;
+  private stopped = false;
+  private generation = 0;
+  private readonly off: (() => void)[] = [];
+  invalidMessages = 0;
+  backfills = 0;
+  reconnects = 0;
+  private readonly chart: Chart;
+  private symbol: SymbolName;
+  private readonly onStatus: (s: FeedStatus) => void;
+
+  constructor(chart: Chart, symbol: SymbolName, onStatus: (s: FeedStatus) => void) {
+    this.chart = chart;
+    this.symbol = symbol;
+    this.onStatus = onStatus;
+    this.off.push(
+      chart.on('seqGap', () => {
+        // Wait a moment: with reordering, "lost" trades often arrive a bit later.
+        clearTimeout(this.gapTimer);
+        this.gapTimer = setTimeout(() => {
+          if (this.chart.stats().seqGaps.length) void this.backfill();
+        }, 2500);
+      }),
+      chart.on('needOlder', ({ before }) => void this.loadOlder(before)),
+    );
+  }
+
+  async start(): Promise<void> {
+    const gen = ++this.generation;
+    this.onStatus('connecting');
+    const h = await this.history({ limit: 1500 });
+    if (!h || gen !== this.generation) return;
+    this.chart.setHistory(h.bars.map(toBar), { lastSeq: h.lastSeq });
+    this.lastTradeT = h.bars.length ? h.bars[h.bars.length - 1].t : 0;
+    this.connect(gen);
+  }
+
+  async setSymbol(symbol: SymbolName): Promise<void> {
+    this.symbol = symbol;
+    this.closeSocket();
+    await this.start();
+  }
+
+  private async history(q: { from?: number; before?: number; limit: number }) {
+    const params = new URLSearchParams({ symbol: this.symbol, limit: String(q.limit) });
+    if (q.from !== undefined) params.set('from', String(q.from));
+    if (q.before !== undefined) params.set('before', String(q.before));
+    try {
+      const res = await fetch(`/api/history?${params}`);
+      if (!res.ok) return null;
+      const body: unknown = await res.json();
+      if (!Value.Check(HistoryResponseSchema, body)) {
+        this.invalidMessages++;
+        return null;
+      }
+      return body;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Re-fetch recent bars: covers everything lost while disconnected or dropped. */
+  private async backfill(): Promise<void> {
+    const gen = this.generation;
+    const from = Math.max(0, Math.floor(this.lastTradeT / MIN) * MIN - 3 * MIN);
+    const h = await this.history({ from, limit: 2000 });
+    if (!h || gen !== this.generation) return;
+    this.backfills++;
+    this.chart.mergeBars(h.bars.map(toBar), { lastSeq: h.lastSeq });
+  }
+
+  private async loadOlder(before: number): Promise<void> {
+    const gen = this.generation;
+    const h = await this.history({ before, limit: 1000 });
+    if (!h || gen !== this.generation || !h.bars.length) return;
+    this.chart.mergeBars(h.bars.map(toBar));
+  }
+
+  private connect(gen: number): void {
+    if (this.stopped || gen !== this.generation) return;
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(`${proto}://${location.host}/ws`);
+    this.ws = ws;
+    let opened = false;
+    ws.onopen = () => {
+      opened = true;
+      ws.send(JSON.stringify({ type: 'subscribe', symbol: this.symbol }));
+    };
+    ws.onmessage = (e: MessageEvent<string>) => {
+      let m: unknown;
+      try {
+        m = JSON.parse(e.data);
+      } catch {
+        this.invalidMessages++;
+        return;
+      }
+      if (!Value.Check(ServerMsgSchema, m)) {
+        this.invalidMessages++;
+        return;
+      }
+      switch (m.type) {
+        case 'subscribed': {
+          const wasReconnect = this.retry > 0 || this.reconnects > 0;
+          this.retry = 0;
+          this.onStatus('live');
+          // After a reconnect, anything traded meanwhile comes from history.
+          if (wasReconnect || m.seq > this.chart.stats().confirmedSeq) void this.backfill();
+          break;
+        }
+        case 'trade':
+          if (m.symbol !== this.symbol) return;
+          this.lastTradeT = Math.max(this.lastTradeT, m.t);
+          this.chart.pushTrades([{ seq: m.seq, t: m.t, p: Number(m.p), q: Number(m.q) }]);
+          break;
+        case 'hb':
+          this.chart.heartbeat();
+          break;
+        case 'correction':
+          if (m.symbol === this.symbol) this.chart.mergeBars(m.bars.map(toBar), { lastSeq: m.lastSeq });
+          break;
+        case 'error':
+          this.invalidMessages++;
+          break;
+      }
+    };
+    ws.onclose = () => {
+      if (this.ws === ws) this.ws = null;
+      if (this.stopped || gen !== this.generation) return;
+      if (opened) this.reconnects++;
+      this.onStatus(this.retry >= 5 ? 'offline' : 'reconnecting');
+      // Exponential backoff with jitter: 0.5 s, 1 s, 2 s ... up to 8 s.
+      const delay = Math.min(8000, 500 * 2 ** this.retry) * (0.8 + Math.random() * 0.4);
+      this.retry++;
+      this.retryTimer = setTimeout(() => this.connect(gen), delay);
+    };
+  }
+
+  private closeSocket(): void {
+    clearTimeout(this.retryTimer);
+    clearTimeout(this.gapTimer);
+    const ws = this.ws;
+    this.ws = null;
+    if (ws) {
+      ws.onclose = null;
+      ws.close();
+    }
+  }
+
+  destroy(): void {
+    this.stopped = true;
+    this.generation++;
+    this.closeSocket();
+    for (const f of this.off) f();
+  }
+}

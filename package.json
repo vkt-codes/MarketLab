@@ -13,6 +13,7 @@
     "test": "vitest run",
     "build:lib": "vite build packages/chart",
     "build:demo": "npm run build:lib && vite build demo",
+    "stand": "node src/server/feed/main.ts",
     "dev": "npm run build:lib && vite demo",
     "check:e2e": "playwright test",
     "bench:response": "node smoke/bench/response.bench.ts",

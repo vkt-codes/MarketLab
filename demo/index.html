@@ -7,12 +7,45 @@
 <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-<main>
-  <header class="bar">
-    <h1>MarketLab Chart</h1>
-    <div class="tfs" id="tfs" role="group" aria-label="Timeframe"></div>
-  </header>
-  <div id="chart" class="chart"></div>
+<header class="top">
+  <h1 data-i18n="title">MarketLab Chart</h1>
+  <div class="controls">
+    <label><span data-i18n="symbol">Symbol</span>
+      <select id="symbol"></select>
+    </label>
+    <div class="tfs" id="tfs" role="group" data-i18n-label="timeframe" aria-label="Timeframe"></div>
+    <label><span data-i18n="language">Language</span>
+      <select id="lang"></select>
+    </label>
+  </div>
+</header>
+<main class="layout">
+  <section class="chart-wrap">
+    <div id="chart" class="chart"></div>
+    <div class="under">
+      <span class="status" id="status" data-state="connecting"></span>
+      <button type="button" id="pct" data-i18n="percent">% from a bar</button>
+      <button type="button" id="now" data-i18n="live_edge">Go to now</button>
+    </div>
+    <p class="hint" data-i18n="percentHint"></p>
+  </section>
+  <aside class="panel">
+    <h2 data-i18n="stress">Stress the feed</h2>
+    <p class="hint" data-i18n="stressHint"></p>
+    <div class="toggles">
+      <label class="sw"><input type="checkbox" id="duplicates"><span data-i18n="duplicates"></span></label>
+      <label class="sw"><input type="checkbox" id="reorder"><span data-i18n="reorder"></span></label>
+      <label class="sw"><input type="checkbox" id="drop"><span data-i18n="drop"></span></label>
+    </div>
+    <div class="actions">
+      <button type="button" data-action="disconnect" data-i18n="disconnect"></button>
+      <button type="button" data-action="silence" data-i18n="silence"></button>
+      <button type="button" data-action="halt" data-i18n="halt"></button>
+      <button type="button" data-action="correction" data-i18n="correction"></button>
+    </div>
+    <h2 data-i18n="counters">What the chart handled</h2>
+    <dl class="counters" id="counters"></dl>
+  </aside>
 </main>
 <script type="module" src="./main.ts"></script>
 </body>

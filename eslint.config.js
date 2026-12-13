@@ -89,7 +89,8 @@ export default defineConfig(
     rules: {
       'no-restricted-imports': [
         'error',
-        { patterns: [{ regex: '^(?!\\.{1,2}/)', message: 'The chart library has zero runtime dependencies.' }] },
+        { patterns: [{ regex: '^(?!\\.{1,2}/)', message: 'The chart library has zero runtime dependencies.' },
+            { regex: '^(\\.\\./){2,}', message: 'The chart library must not import code outside packages/chart/src (data sources, server, demo).' }] },
       ],
     },
   },
@@ -108,6 +109,7 @@ export default defineConfig(
         {
           patterns: [
             { regex: '^(?!\\.{1,2}/)', message: 'The chart library has zero runtime dependencies.' },
+            { regex: '^(\\.\\./){2,}', message: 'The chart library must not import code outside packages/chart/src (data sources, server, demo).' },
             { regex: '^\\.\\./(render|input)', message: 'The core must not depend on rendering or input.' },
           ],
         },

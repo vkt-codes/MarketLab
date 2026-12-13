@@ -1,34 +1,151 @@
-import { createChart, type Bar, type Timeframe } from '../packages/chart/src/index.ts';
+import { createChart, type Labels, type Timeframe } from '../packages/chart/src/index.ts';
+import { SYMBOLS, type ChaosAction, type ChaosState, type SymbolName } from '../src/shared/feed.ts';
+import { FeedClient, type FeedStatus } from './feed.ts';
+import { DICTS, DIR, type Dict, type Lang } from './i18n.ts';
 
-const el = document.getElementById('chart')!;
-const dark = matchMedia('(prefers-color-scheme: dark)').matches;
-const chart = createChart(el, { theme: dark ? 'dark' : 'light' });
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-// Temporary in-page generator; replaced by the server feed in stage 3.
-const MIN = 60_000;
-const now = Date.now();
-const start = Math.floor(now / MIN) * MIN - 600 * MIN;
-let price = 100;
-const bars: Bar[] = [];
-for (let i = 0; i < 600; i++) {
-  const o = price;
-  const c = o * (1 + (Math.random() - 0.5) * 0.004);
-  bars.push({ t: start + i * MIN, o, h: Math.max(o, c) * (1 + Math.random() * 0.001), l: Math.min(o, c) * (1 - Math.random() * 0.001), c, v: 50 + Math.random() * 100 });
-  price = c;
-}
-chart.setHistory(bars, { lastSeq: 0 });
-let seq = 1;
-setInterval(() => {
-  price *= 1 + (Math.random() - 0.5) * 0.001;
-  chart.pushTrades([{ seq: seq++, t: Date.now(), p: price, q: Math.random() * 3 }]);
-}, 1000);
+let lang: Lang = (() => {
+  try {
+    const saved = localStorage.getItem('ml-lang');
+    if (saved && saved in DICTS) return saved as Lang;
+  } catch {
+    // Storage may be unavailable (privacy mode); fall back to English.
+  }
+  return 'en';
+})();
+let d: Dict = DICTS[lang];
+
+const labels = (x: Dict): Labels => ({
+  open: x.c_open, high: x.c_high, low: x.c_low, close: x.c_close, volume: x.c_volume,
+  gap: x.c_gap, stale: x.c_stale, lost: x.c_lost, pathTicks: x.c_pathTicks, pathBars: x.c_pathBars,
+  pathNone: x.c_pathNone, anchor: x.c_anchor, empty: x.c_empty,
+});
+
+const dark = matchMedia('(prefers-color-scheme: dark)');
+const chart = createChart($('chart'), {
+  theme: dark.matches ? 'dark' : 'light',
+  locale: lang,
+  dir: DIR[lang],
+  labels: labels(d),
+  ariaLabel: 'Price chart',
+});
+dark.addEventListener('change', () => chart.setOptions({ theme: dark.matches ? 'dark' : 'light' }));
+
+let status: FeedStatus = 'connecting';
+const feed = new FeedClient(chart, 'NOVA', (s) => {
+  status = s;
+  renderStatus();
+});
+
+// Symbol and timeframe controls.
+const symbolSel = $<HTMLSelectElement>('symbol');
+symbolSel.innerHTML = SYMBOLS.map((s) => `<option value="${s}">${s}</option>`).join('');
+symbolSel.addEventListener('change', () => void feed.setSymbol(symbolSel.value as SymbolName));
 
 const tfs: Timeframe[] = ['1m', '5m', '15m', '1h'];
-const box = document.getElementById('tfs')!;
-box.innerHTML = tfs.map((t) => `<button type="button" data-tf="${t}" aria-pressed="${t === '1m'}">${t}</button>`).join('');
-box.addEventListener('click', (e) => {
+const tfBox = $('tfs');
+tfBox.innerHTML = tfs.map((t) => `<button type="button" data-tf="${t}" aria-pressed="${t === '1m'}">${t}</button>`).join('');
+tfBox.addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest('button');
   if (!b?.dataset.tf) return;
   chart.setTimeframe(b.dataset.tf as Timeframe);
-  for (const x of box.querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
+  for (const x of tfBox.querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
 });
+
+// Language.
+const langSel = $<HTMLSelectElement>('lang');
+const names: Record<string, string> = { en: 'English', ru: 'Русский', ar: 'العربية' };
+langSel.innerHTML = Object.keys(DICTS).map((l) => `<option value="${l}">${names[l] ?? l}</option>`).join('');
+langSel.value = lang;
+langSel.addEventListener('change', () => {
+  lang = langSel.value as Lang;
+  try {
+    localStorage.setItem('ml-lang', lang);
+  } catch {
+    // Not critical: the choice just will not be remembered.
+  }
+  applyLang();
+});
+
+function applyLang() {
+  d = DICTS[lang];
+  document.documentElement.lang = lang;
+  document.documentElement.dir = DIR[lang];
+  for (const el of document.querySelectorAll<HTMLElement>('[data-i18n]')) el.textContent = d[el.dataset.i18n as keyof Dict];
+  for (const el of document.querySelectorAll<HTMLElement>('[data-i18n-label]')) el.setAttribute('aria-label', d[el.dataset.i18nLabel as keyof Dict]);
+  document.title = d.title;
+  chart.setOptions({ locale: lang, dir: DIR[lang], labels: labels(d) });
+  renderStatus();
+  renderCounters();
+  renderPct();
+}
+
+function renderStatus() {
+  const el = $('status');
+  el.dataset.state = status;
+  el.textContent = `${d.status}: ${d[status]}`;
+}
+
+// Percent anchor (feature C).
+let anchor: number | null = null;
+let hoverT: number | null = null;
+chart.on('crosshair', (c) => {
+  if (c?.bar) hoverT = c.bar.t;
+});
+chart.on('anchor', (t) => {
+  anchor = t;
+  renderPct();
+});
+$('pct').addEventListener('click', () => {
+  if (anchor !== null) chart.setPercentAnchor(null);
+  else if (hoverT !== null) chart.setPercentAnchor(hoverT);
+});
+function renderPct() {
+  const b = $('pct');
+  b.textContent = anchor === null ? d.percent : d.percentOff;
+  b.setAttribute('aria-pressed', String(anchor !== null));
+}
+$('now').addEventListener('click', () => chart.scrollToRealtime());
+
+// Fault panel.
+const chaos: ChaosState = { duplicates: false, reorder: false, drop: false };
+for (const k of Object.keys(chaos) as (keyof ChaosState)[]) {
+  const box = $<HTMLInputElement>(k);
+  box.addEventListener('change', () => {
+    chaos[k] = box.checked;
+    void fetch('/api/chaos', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(chaos) });
+  });
+}
+for (const b of document.querySelectorAll<HTMLButtonElement>('[data-action]')) {
+  b.addEventListener('click', () => {
+    const action = b.dataset.action as ChaosAction;
+    void fetch('/api/chaos/action', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action }) });
+  });
+}
+// Start from a clean stand (another tab may have left faults on).
+void fetch('/api/chaos', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(chaos) });
+
+function renderCounters() {
+  const s = chart.stats();
+  const lost = s.seqGaps.reduce((n, g) => n + g.to - g.from + 1, 0);
+  const rows: [keyof Dict, number, boolean][] = [
+    ['applied', s.applied, false],
+    ['late', s.late, s.late > 0],
+    ['duplicate', s.duplicate, s.duplicate > 0],
+    ['invalid', s.invalid + feed.invalidMessages, false],
+    ['revised', s.revised, s.revised > 0],
+    ['lost', lost, lost > 0],
+    ['backfills', feed.backfills, false],
+    ['reconnects', feed.reconnects, false],
+    ['gapsInView', chart.gapsInView().length, false],
+  ];
+  const nf = new Intl.NumberFormat(lang);
+  $('counters').innerHTML = rows
+    .map(([k, v, hot]) => `<dt>${d[k]}</dt><dd class="${hot ? 'hot' : ''}">${nf.format(v)}</dd>`)
+    .join('');
+}
+setInterval(renderCounters, 500);
+
+applyLang();
+void feed.start();

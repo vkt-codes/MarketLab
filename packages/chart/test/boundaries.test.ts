@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const root = join(import.meta.dirname, '..');
@@ -17,10 +17,15 @@ describe('Library boundaries', () => {
     expect(pkg.peerDependencies ?? {}).toEqual({});
   });
 
-  it('imports only its own files', () => {
-    for (const f of files(join(root, 'src'))) {
-      const specs = [...readFileSync(f, 'utf8').matchAll(/from\s+'([^']+)'/g)].map((m) => m[1]);
-      for (const s of specs) expect(s, f).toMatch(/^\.{1,2}\//);
+  it('imports only its own files (no data source, server or demo code)', () => {
+    const src = join(root, 'src');
+    for (const f of files(src)) {
+      const specs = [...readFileSync(f, 'utf8').matchAll(/(?:from|import)\s*\(?\s*'([^']+)'/g)].map((m) => m[1]);
+      for (const s of specs) {
+        expect(s, f).toMatch(/^\.{1,2}\//);
+        // A relative path must still resolve inside the library.
+        expect(resolve(dirname(f), s).startsWith(src), `${f} -> ${s}`).toBe(true);
+      }
     }
   });
 
