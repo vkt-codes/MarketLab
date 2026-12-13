@@ -5,13 +5,17 @@ import { parseUtc, restToBars } from './live.ts';
 import { buildStand } from './stand.ts';
 
 /** A fake Twelve Data: REST via an injected fetch, WebSocket via a local server. */
-async function fakeTwelveData(opts: { restStatus?: 'ok' | 'bad-key'; minutes?: number } = {}) {
+async function fakeTwelveData(opts: { restStatus?: 'ok' | 'bad-key'; minutes?: number; fail429First?: number; closeOnOpen?: boolean } = {}) {
   const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await new Promise<void>((r) => wss.on('listening', () => r()));
   const port = (wss.address() as AddressInfo).port;
   const upstream = { connections: 0, open: 0, headers: [] as string[], urls: [] as string[], subscribed: [] as string[], heartbeats: 0, sockets: [] as WebSocket[] };
   wss.on('connection', (ws, req) => {
     upstream.connections++;
+    if (opts.closeOnOpen) {
+      // An upstream that accepts and drops at once (e.g. over its connection limit).
+      setTimeout(() => ws.close(), 5);
+    }
     upstream.open++;
     upstream.headers.push(String(req.headers['x-td-apikey']));
     upstream.urls.push(req.url ?? '');
@@ -34,6 +38,9 @@ async function fakeTwelveData(opts: { restStatus?: 'ok' | 'bad-key'; minutes?: n
   const fetchImpl = ((url: string, init?: RequestInit) => {
     restCalls.push(url);
     const auth = (init?.headers as Record<string, string>).Authorization;
+    if (opts.fail429First && restCalls.length <= opts.fail429First) {
+      return Promise.resolve(Response.json({ status: 'error', code: 429, message: 'limit' }));
+    }
     if (opts.restStatus === 'bad-key' || auth !== 'apikey test-key') {
       return Promise.resolve(Response.json({ status: 'error', code: 401, message: 'bad key' }));
     }
@@ -76,11 +83,11 @@ const until = async (cond: () => boolean, ms = 3000) => {
   }
 };
 
-async function startLive(o: { restStatus?: 'ok' | 'bad-key'; key?: string; minutes?: number } = {}) {
+async function startLive(o: { restStatus?: 'ok' | 'bad-key'; key?: string; minutes?: number; fail429First?: number; closeOnOpen?: boolean } = {}) {
   fake = await fakeTwelveData(o);
   app = await buildStand({
     tickMs: 60_000,
-    live: { apiKey: o.key ?? 'test-key', symbols: ['BTC/USD', 'ETH/USD'], wsBase: fake.url, fetchImpl: fake.fetchImpl, heartbeatMs: 50 },
+    live: { apiKey: o.key ?? 'test-key', symbols: ['BTC/USD', 'ETH/USD'], wsBase: fake.url, fetchImpl: fake.fetchImpl, heartbeatMs: 50, retryBaseMs: 50 },
   });
   const http = await app.listen({ host: '127.0.0.1', port: 0 });
   return { http, ws: http.replace('http', 'ws') + '/ws' };
@@ -173,5 +180,38 @@ describe('Twelve Data adapter', () => {
     expect(sources.find((s) => s.id === 'sim')).toMatchObject({ available: true });
     expect((await fetch(`${http}/api/history?source=live&symbol=BTC/USD`)).status).toBe(409);
     expect(fake!.upstream.connections).toBe(0);
+  });
+});
+
+describe('Twelve Data adapter resilience (independent review)', () => {
+  it('a transient 429 at start is retried; live comes up without a restart', async () => {
+    const { http } = await startLive({ fail429First: 1 });
+    await until(() => fake!.upstream.subscribed.length === 1, 5000);
+    const sources = await (await fetch(`${http}/api/sources`)).json() as { id: string; available: boolean }[];
+    expect(sources.find((s) => s.id === 'live')?.available).toBe(true);
+  });
+
+  it('an upstream that accepts and drops at once is not hammered (backoff grows)', async () => {
+    await startLive({ closeOnOpen: true });
+    await until(() => fake!.upstream.connections >= 1, 5000);
+    await new Promise((r) => setTimeout(r, 3000));
+    // Without growing backoff this would be ~3 per second; with it: 1 s, 2 s, ... -> at most 3.
+    expect(fake!.upstream.connections).toBeLessThanOrEqual(3);
+  });
+
+  it('prices with absurd timestamps are dropped', async () => {
+    const { ws: url } = await startLive();
+    await until(() => fake!.upstream.subscribed.length === 1);
+    const ws = new WebSocket(url);
+    const got: { type: string }[] = [];
+    ws.on('message', (d: Buffer) => got.push(JSON.parse(d.toString()) as { type: string }));
+    await new Promise((r) => ws.on('open', r));
+    ws.send(JSON.stringify({ type: 'subscribe', source: 'live', symbol: 'BTC/USD' }));
+    await until(() => got.some((m) => m.type === 'subscribed'));
+    fake!.push({ event: 'price', symbol: 'BTC/USD', timestamp: Math.floor(Date.now() / 1000) + 86_400, price: 1 }); // tomorrow
+    fake!.push({ event: 'price', symbol: 'BTC/USD', timestamp: Math.floor(Date.now() / 60_000) * 60, price: 2 }); // fine
+    await until(() => got.some((m) => m.type === 'trade'));
+    expect(got.filter((m) => m.type === 'trade')).toHaveLength(1);
+    ws.close();
   });
 });

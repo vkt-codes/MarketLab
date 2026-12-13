@@ -2,7 +2,7 @@ import { Value } from 'typebox/value';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { HistoryResponseSchema, ServerMsgSchema, type ServerMsg } from '../../shared/feed.ts';
-import { buildStand } from './stand.ts';
+import { allowedOrigin, buildStand, parseSymbols } from './stand.ts';
 
 type Stand = Awaited<ReturnType<typeof buildStand>>;
 let app: Stand | undefined;
@@ -157,5 +157,54 @@ describe('demo stand', () => {
     await b.open;
     b.ws.send(Buffer.from([1, 2, 3]));
     expect(await b.closed).toBe(1003);
+  });
+});
+
+describe('stand hardening (independent review)', () => {
+  it('Origin: same host or allow-listed only', () => {
+    expect(allowedOrigin('https://demo.example', 'demo.example', undefined)).toBe(true);
+    expect(allowedOrigin('https://evil.example', 'demo.example', undefined)).toBe(false);
+    expect(allowedOrigin('https://partner.example', 'demo.example', 'https://partner.example')).toBe(true);
+    expect(allowedOrigin('not a url', 'demo.example', undefined)).toBe(false);
+  });
+
+  it('a socket from another site is refused; one without Origin (non-browser) is accepted', async () => {
+    const { ws: url } = await start(60_000);
+    const evil = new WebSocket(url, { origin: 'https://evil.example' });
+    const refused = await new Promise<boolean>((r) => {
+      evil.on('error', () => r(true));
+      evil.on('open', () => r(false));
+    });
+    expect(refused).toBe(true);
+    const ok = connect(url);
+    await ok.open;
+    ok.ws.close();
+  });
+
+  it('a message flood closes the connection with 1008', async () => {
+    const { ws: url } = await start(60_000);
+    const c = connect(url);
+    await c.open;
+    for (let i = 0; i < 30; i++) c.ws.send(JSON.stringify({ type: 'chaos', duplicates: false, reorder: false, drop: false }));
+    expect(await c.closed).toBe(1008);
+  });
+
+  it('shared actions have a cooldown: a symbol cannot be kept halted by re-sending', async () => {
+    const { ws: url } = await start(60_000);
+    const c = connect(url);
+    await c.open;
+    c.ws.send(JSON.stringify({ type: 'subscribe', source: 'sim', symbol: 'ORBT' }));
+    await until(() => c.msgs.some((m) => m.type === 'subscribed'));
+    c.ws.send(JSON.stringify({ type: 'action', action: 'halt' }));
+    await new Promise((r) => setTimeout(r, 1100)); // past the per-connection rate limit
+    c.ws.send(JSON.stringify({ type: 'action', action: 'halt' }));
+    await until(() => c.msgs.some((m) => m.type === 'error'));
+    expect(c.msgs.find((m) => m.type === 'error')).toMatchObject({ code: 'cooldown' });
+    c.ws.close();
+  });
+
+  it('malformed TWELVEDATA_SYMBOLS entries are dropped instead of failing the health check', () => {
+    expect(parseSymbols('BTC/USD, eth/usd ,ETH/USD:Coinbase,ETH/USD')).toEqual(['BTC/USD', 'ETH/USD']);
+    expect(parseSymbols('bad')).toEqual(['BTC/USD', 'ETH/USD']);
   });
 });

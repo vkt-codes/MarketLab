@@ -24,6 +24,8 @@ export class FeedClient {
   /** Faults requested for THIS connection; re-sent after every reconnect. */
   private chaos: ChaosState = { duplicates: false, reorder: false, drop: false };
   backfills = 0;
+  /** Full reloads after a server restart. */
+  resyncs = 0;
   reconnects = 0;
   private readonly chart: Chart;
   private symbol: SymbolName;
@@ -82,12 +84,22 @@ export class FeedClient {
     }
   }
 
+  /** Full reload after a server restart (sequence numbers reset). */
+  private async reload(): Promise<void> {
+    const gen = this.generation;
+    const h = await this.history({ limit: 1500 });
+    if (!h || gen !== this.generation) return;
+    this.resyncs++;
+    this.chart.setHistory(h.bars.map(toBar), { lastSeq: h.lastSeq });
+  }
+
   /** Re-fetch recent bars: covers everything lost while disconnected or dropped. */
   private async backfill(): Promise<void> {
     const gen = this.generation;
     const from = Math.max(0, Math.floor(this.lastTradeT / MIN) * MIN - 3 * MIN);
     const h = await this.history({ from, limit: 2000 });
     if (!h || gen !== this.generation) return;
+    if (h.lastSeq < this.chart.stats().confirmedSeq) return void this.reload(); // server restarted
     this.backfills++;
     this.chart.mergeBars(h.bars.map(toBar), { lastSeq: h.lastSeq });
   }
@@ -128,8 +140,11 @@ export class FeedClient {
           const wasReconnect = this.retry > 0 || this.reconnects > 0;
           this.retry = 0;
           this.onStatus('live');
+          // The server restarted (a deploy): its sequence numbers began again from 0. Merging
+          // would treat every new trade as a duplicate, so reload the history instead.
+          if (m.seq < this.chart.stats().confirmedSeq) void this.reload();
           // After a reconnect, anything traded meanwhile comes from history.
-          if (wasReconnect || m.seq > this.chart.stats().confirmedSeq) void this.backfill();
+          else if (wasReconnect || m.seq > this.chart.stats().confirmedSeq) void this.backfill();
           break;
         }
         case 'trade':

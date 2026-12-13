@@ -20,6 +20,8 @@ export interface TwelveDataOptions {
   /** How much 1-minute history to load at start (ms). Default 7 days. */
   historyMs?: number;
   heartbeatMs?: number;
+  /** First retry delay after a failed start (ms); doubles each time. */
+  retryBaseMs?: number;
 }
 
 // External payloads: validated before use; unknown extra fields are allowed (rule 6, explicit).
@@ -74,6 +76,7 @@ export class TwelveDataSource implements FeedSource {
   private readonly reconcileMs: number;
   private readonly heartbeatMs: number;
   private readonly historyMs: number;
+  private readonly retryBaseMs: number;
   private readonly books = new Map<string, BarBook>();
   private readonly seqs = new Map<string, number>();
   private tradeFns: ((t: SourceTrade) => void)[] = [];
@@ -81,6 +84,8 @@ export class TwelveDataSource implements FeedSource {
   private ws: WebSocket | null = null;
   private lastMsgAt = 0;
   private reason: string | null = null;
+  private keyRejected = false;
+  private lastOpenReconcile = -Infinity;
   private stopped = false;
   private retry = 0;
   private timers: ReturnType<typeof setTimeout>[] = [];
@@ -100,6 +105,7 @@ export class TwelveDataSource implements FeedSource {
     this.reconcileMs = o.reconcileMs ?? 5 * MINUTE;
     this.heartbeatMs = o.heartbeatMs ?? 10_000;
     this.historyMs = o.historyMs ?? 7 * 24 * 60 * MINUTE;
+    this.retryBaseMs = o.retryBaseMs ?? 5000;
     for (const s of this.symbols) {
       this.books.set(s, new BarBook());
       this.seqs.set(s, 0);
@@ -133,11 +139,19 @@ export class TwelveDataSource implements FeedSource {
     return Promise.resolve({ ...book.slice(q), lastSeq: this.seq(symbol) });
   }
 
-  async start(): Promise<void> {
-    if (!this.key) return;
+  async start(attempt = 0): Promise<void> {
+    if (!this.key || this.stopped) return;
     // History first (7 days, paged: 3 REST calls per symbol), then the single live connection.
     for (const s of this.symbols) await this.loadHistory(s);
-    if (this.stopped || this.reason) return;
+    if (this.stopped) return;
+    if (this.reason) {
+      // A rejected key is final. Anything else (429, network) is retried with backoff,
+      // so a blip at deploy time does not leave live data off until the next restart.
+      if (this.keyRejected) return;
+      const delay = Math.min(5 * MINUTE, this.retryBaseMs * 2 ** attempt) * (0.8 + Math.random() * 0.4);
+      this.timers.push(setTimeout(() => void this.start(attempt + 1), delay));
+      return;
+    }
     this.connect();
     this.reconcileTimer = setInterval(() => void this.reconcile(), this.reconcileMs);
   }
@@ -169,12 +183,18 @@ export class TwelveDataSource implements FeedSource {
     }
   }
 
-  private async fetchBars(symbol: string, size: number, endT?: number): Promise<NumBar[] | null> {
+  /**
+   * One REST call. Only `start()` turns errors into `reason` (source unavailable); during
+   * normal operation (`soft`) a transient error does not take a working live source down.
+   */
+  private async fetchBars(symbol: string, size: number, endT?: number, soft = false): Promise<NumBar[] | null> {
     const params = new URLSearchParams({ symbol, interval: '1min', outputsize: String(size), timezone: 'UTC', order: 'asc', format: 'JSON' });
     if (endT !== undefined) params.set('end_date', new Date(endT).toISOString().slice(0, 19).replace('T', ' '));
     try {
       const res = await this.fetchImpl(`${this.restBase}/time_series?${params}`, {
         headers: { Authorization: `apikey ${this.key}` },
+        // A hung upstream must not hang start() or pile up reconcile calls.
+        signal: AbortSignal.timeout(15_000),
       });
       const body: unknown = await res.json();
       if (Value.Check(RestOk, body)) {
@@ -182,14 +202,19 @@ export class TwelveDataSource implements FeedSource {
         return restToBars(body.values);
       }
       if (Value.Check(RestError, body)) {
-        // Never echo request details: the message could include parameters.
-        this.reason = body.code === 401 ? 'Twelve Data rejected the API key' : `Twelve Data error ${body.code}`;
+        if (body.code === 401) {
+          this.keyRejected = true;
+          this.reason = 'Twelve Data rejected the API key';
+        } else if (!soft) {
+          // Never echo request details: the message could include parameters.
+          this.reason = `Twelve Data error ${body.code}`;
+        }
         return null;
       }
       this.invalidUpstream++;
       return null;
     } catch {
-      this.reason = 'Twelve Data is unreachable';
+      if (!soft) this.reason = 'Twelve Data is unreachable';
       return null;
     }
   }
@@ -201,15 +226,19 @@ export class TwelveDataSource implements FeedSource {
     this.ws = ws;
     this.connectionsOpened++;
     ws.on('open', () => {
-      this.retry = 0;
+      // retry is reset only when prices actually flow (see onMessage): an upstream that
+      // accepts and immediately closes must not cause a reconnect every second.
       this.lastMsgAt = this.now();
       ws.send(JSON.stringify({ action: 'subscribe', params: { symbols: this.symbols.join(',') } }));
       clearInterval(this.hbTimer);
       this.hbTimer = setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ action: 'heartbeat' }));
       }, this.heartbeatMs);
-      // Anything traded while we were away comes from REST.
-      void this.reconcile(120);
+      // Anything traded while we were away comes from REST (at most once a minute).
+      if (this.now() - this.lastOpenReconcile > MINUTE) {
+        this.lastOpenReconcile = this.now();
+        void this.reconcile(120);
+      }
     });
     ws.on('message', (data: Buffer) => this.onMessage(data));
     ws.on('error', () => ws.terminate());
@@ -217,7 +246,8 @@ export class TwelveDataSource implements FeedSource {
       clearInterval(this.hbTimer);
       if (this.ws === ws) this.ws = null;
       if (this.stopped) return;
-      const delay = Math.min(30_000, 1000 * 2 ** this.retry);
+      // Exponential backoff with jitter (many clients never storm us; we never storm them).
+      const delay = Math.min(60_000, 1000 * 2 ** this.retry) * (0.8 + Math.random() * 0.4);
       this.retry++;
       this.timers.push(setTimeout(() => this.connect(), delay));
     });
@@ -244,6 +274,12 @@ export class TwelveDataSource implements FeedSource {
     // price in a minute has the same time. Inside that minute we use our receive time, which
     // keeps intra-bar order; if we received it outside that minute (delay), we keep theirs.
     const recv = this.now();
+    // Sanity: a timestamp far from now (wrong unit, bad data) would freeze the newest bar.
+    if (ts > recv + 2 * MINUTE || ts < recv - 60 * MINUTE) {
+      this.invalidUpstream++;
+      return;
+    }
+    this.retry = 0; // prices are flowing: the connection is healthy
     const t = recv >= ts && recv < ts + MINUTE ? recv : ts;
     book.apply(t, m.price, 0);
     const seq = this.seq(m.symbol) + 1;
@@ -254,7 +290,7 @@ export class TwelveDataSource implements FeedSource {
   /** Replace live-built bars with official ones (adds volume, fixes anything missed). */
   private async reconcile(size = 30): Promise<void> {
     for (const s of this.symbols) {
-      const bars = await this.fetchBars(s, size);
+      const bars = await this.fetchBars(s, size, undefined, true);
       if (!bars || this.stopped) continue;
       const book = this.books.get(s)!;
       // The newest official bar may still be forming: do not let it overwrite the live one.

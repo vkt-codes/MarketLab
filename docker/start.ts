@@ -19,6 +19,9 @@ let stopping = false;
 const stop = (code: number) => {
   if (stopping) return;
   stopping = true;
+  // Set the exit code now: once the children exit, Node may end on its own (the timer
+  // below is unref'd), and a 0 would tell the platform "clean stop, do not restart".
+  process.exitCode = code;
   for (const c of children) if (c.exitCode === null) c.kill('SIGTERM');
   setTimeout(() => process.exit(code), 3000).unref();
 };

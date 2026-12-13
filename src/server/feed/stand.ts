@@ -9,6 +9,7 @@ import {
   HistoryQuerySchema,
   HistoryResponseSchema,
   SourcesResponseSchema,
+  SymbolSchema,
   type ChaosAction,
   type ChaosState,
   type ServerMsg,
@@ -33,6 +34,8 @@ export interface StandOptions {
   live?: Partial<TwelveDataOptions>;
   /** Max simultaneous browser connections (public demo protection). */
   maxClients?: number;
+  /** Max client messages per second per connection before it is closed. */
+  maxMessagesPerSec?: number;
 }
 
 interface Client {
@@ -46,6 +49,31 @@ interface Client {
   chaos: ChaosState;
   silentUntil: number;
   lastActionAt: number;
+  windowStart: number;
+  inWindow: number;
+}
+
+const MAX_BUFFERED = 1024 * 1024;
+const HALT_MS = 2 * 60_000 + 5000;
+const SHARED_COOLDOWN_MS = 5000;
+
+/** Same host as the page, or listed in ALLOWED_ORIGINS (comma-separated origins). */
+export function allowedOrigin(origin: string, host: string | undefined, allowList: string | undefined): boolean {
+  try {
+    const o = new URL(origin);
+    if (host && o.host === host) return true;
+    return (allowList ?? '').split(',').map((x) => x.trim()).filter(Boolean).includes(o.origin);
+  } catch {
+    return false;
+  }
+}
+
+/** Live symbols from the environment, keeping only well-formed ones (a bad one would fail the health check). */
+export function parseSymbols(raw: string | undefined): string[] {
+  const list = (raw ?? 'BTC/USD,ETH/USD').split(',').map((x) => x.trim()).filter(Boolean);
+  const ok = list.filter((x) => Value.Check(SymbolSchema, x));
+  if (ok.length !== list.length) console.warn(`Ignoring malformed TWELVEDATA_SYMBOLS entries: ${list.filter((x) => !ok.includes(x)).join(', ')}`);
+  return ok.length ? ok : ['BTC/USD', 'ETH/USD'];
 }
 
 export async function buildStand(opts: StandOptions = {}) {
@@ -54,13 +82,16 @@ export async function buildStand(opts: StandOptions = {}) {
   const sim = new SimSource({ tickMs: opts.tickMs, now });
   const live = new TwelveDataSource({
     apiKey: process.env.TWELVEDATA_API_KEY,
-    symbols: (process.env.TWELVEDATA_SYMBOLS ?? 'BTC/USD,ETH/USD').split(',').map((s) => s.trim()).filter(Boolean),
+    symbols: parseSymbols(process.env.TWELVEDATA_SYMBOLS),
     now,
     ...opts.live,
   });
   const sources: Record<SourceId, FeedSource> = { live, sim };
   const clients = new Set<Client>();
   const maxClients = opts.maxClients ?? 200;
+  const maxRate = opts.maxMessagesPerSec ?? 20;
+  const haltedUntil = new Map<string, number>();
+  let lastCorrectionAt = -Infinity;
 
   const app = createApp();
   await app.register(swagger, { openapi: { info: { title: 'MarketLab demo stand', version: '1.0.0' } } });
@@ -97,11 +128,25 @@ export async function buildStand(opts: StandOptions = {}) {
       socket.destroy();
       return;
     }
+    // Browsers send Origin: only pages served from this same host may open sockets, so other
+    // sites cannot use their visitors to fill our slots. Non-browser clients send no Origin.
+    const origin = req.headers.origin;
+    if (origin && !allowedOrigin(origin, req.headers.host, process.env.ALLOWED_ORIGINS)) {
+      socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+      socket.destroy();
+      return;
+    }
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws));
   });
 
   const raw = (c: Client, m: ServerMsg) => {
-    if (c.socket.readyState === c.socket.OPEN) c.socket.send(JSON.stringify(m));
+    if (c.socket.readyState !== c.socket.OPEN) return;
+    // Backpressure: a client that stops reading would grow our send queue without bound.
+    if (c.socket.bufferedAmount > MAX_BUFFERED) {
+      c.socket.terminate();
+      return;
+    }
+    c.socket.send(JSON.stringify(m));
   };
 
   function flush(c: Client) {
@@ -142,12 +187,27 @@ export async function buildStand(opts: StandOptions = {}) {
         // The source keeps going; this socket goes quiet, then resumes with a seq jump.
         c.silentUntil = now() + 8000;
         break;
-      case 'halt':
+      case 'halt': {
         // Sim-only. It stops the symbol this connection watches (the market is shared, so
-        // other viewers of that symbol see the halt too).
-        if (c.source === 'sim' && c.symbol) sim.halt(2 * 60_000 + 5000, c.symbol);
+        // other viewers of that symbol see the halt too). One halt per symbol at a time:
+        // re-sending cannot keep a symbol halted forever.
+        if (c.source !== 'sim' || !c.symbol) break;
+        const until = haltedUntil.get(c.symbol) ?? 0;
+        if (now() < until + SHARED_COOLDOWN_MS) {
+          error(c, 'cooldown', 'this symbol was halted recently', null);
+          break;
+        }
+        haltedUntil.set(c.symbol, now() + HALT_MS);
+        sim.halt(HALT_MS, c.symbol);
         break;
+      }
       case 'correction':
+        // Shared market: at most one correction every few seconds for everyone.
+        if (now() - lastCorrectionAt < SHARED_COOLDOWN_MS) {
+          error(c, 'cooldown', 'a correction was made recently', null);
+          break;
+        }
+        lastCorrectionAt = now();
         sim.correct();
         break;
     }
@@ -176,12 +236,23 @@ export async function buildStand(opts: StandOptions = {}) {
     const c: Client = {
       socket, source: null, symbol: null, invalid: [], held: [],
       chaos: { duplicates: false, reorder: false, drop: false }, silentUntil: 0, lastActionAt: 0,
+      windowStart: 0, inWindow: 0,
     };
     clients.add(c);
     // Without an error listener a protocol violation would crash the process.
     socket.on('error', () => socket.terminate());
     socket.on('close', () => clients.delete(c));
     socket.on('message', (data: RawData, isBinary: boolean) => {
+      // Flood guard: a fixed one-second window per connection.
+      const tNow = now();
+      if (tNow - c.windowStart >= 1000) {
+        c.windowStart = tNow;
+        c.inWindow = 0;
+      }
+      if (++c.inWindow > maxRate) {
+        socket.close(WS_CLOSE.tooManyInvalidMessages, 'too many messages');
+        return;
+      }
       if (isBinary) {
         socket.close(WS_CLOSE.binaryMessage, 'binary messages are not accepted');
         return;
