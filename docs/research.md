@@ -1,10 +1,10 @@
 # Research: where existing charting tools create friction
 
-Compiled on 2026-12-13 from official docs, release notes and GitHub issues of TradingView, Lightweight Charts, Highcharts Stock, amCharts 5, ECharts, uPlot and D3. It drove the feature choices in [decisions.md](decisions.md). Claims we could not confirm are marked "not verified".
+Compiled on 2026-12-13 from official docs, release notes and GitHub issues of TradingView, Lightweight Charts, Highcharts Stock, amCharts 5, ECharts, uPlot and D3. It drove the feature choices in [decisions.md](decisions.md). Key links were re-opened and checked on the same day; claims we could not confirm are marked "not verified".
 
 ## Live updates
 
-- **Lightweight Charts: updates must be in time order.** `update()` requires the new item's time to be greater than or equal to the latest one ([ISeriesApi docs](https://tradingview.github.io/lightweight-charts/docs/api/interfaces/ISeriesApi)). An older update throws "Cannot update oldest data" ([#592](https://github.com/tradingview/lightweight-charts/issues/592)).
+- **Lightweight Charts: updates must be in time order.** `update()` requires the new item's time to be greater than or equal to the latest one ([ISeriesApi docs](https://tradingview.github.io/lightweight-charts/docs/api/interfaces/ISeriesApi)). An older update throws "Cannot update oldest data"; the issue was closed in 2020 with the maintainer's advice "You can ignore these updates yourself" ([#592](https://github.com/tradingview/lightweight-charts/issues/592)).
 - **Lightweight Charts: prepending history means a full reload.** You merge older bars into your own copy and call `setData()` with everything ([discussion #1341](https://www.github.com/tradingview/lightweight-charts/discussions/1341)).
 - **TradingView Charting Library rejects bad order outright.** Out-of-order and duplicate bars are errors ("time violation", "data must have unique times"), per [Datafeed issues](https://www.tradingview.com/charting-library-docs/latest/connecting_data/Datafeed-Issues).
 - **Others have shipped leak fixes for live updates.** amCharts 5 and Highcharts Stock changelogs list fixes for leaks under live updates (grouped items on regroup; listeners on update).
@@ -15,7 +15,7 @@ Compiled on 2026-12-13 from official docs, release notes and GitHub issues of Tr
 
 - **Lightweight Charts has no gap option.** "Do not connect a line across a data gap" has been requested since 2021 ([#699](https://github.com/tradingview/lightweight-charts/issues/699)). Gaps exist only as explicit whitespace items.
 - **TradingView Charting Library leaves reconnects to the app.** It does not reconnect by itself: the app calls `resetCache`/`resetData` ([Datafeed issues](https://www.tradingview.com/charting-library-docs/latest/connecting_data/Datafeed-Issues)).
-- **"Data is delayed" is not a feed-age indicator.** TradingView's label is about exchange or plan delay. We found no indicator of how old the live data is in either product.
+- **No feed-age indicator found.** We found no built-in indicator of how old the live data is in either TradingView or Lightweight Charts (absence of evidence, checked in their docs and release notes).
 
 **Our answer:** the data-trust layer, with visible gaps, stale-feed and lost-update badges and highlighted corrections, plus backfill by merge (D8, D12).
 
@@ -28,7 +28,7 @@ Compiled on 2026-12-13 from official docs, release notes and GitHub issues of Tr
 
 ## Timeframes
 
-- **Some libraries aggregate on the client.** Highcharts Stock does ([data grouping](https://www.highcharts.com/docs/stock/data-grouping)), and so does amCharts 5.
+- **Some libraries aggregate on the client.** Highcharts Stock groups points by available pixel width, with OHLC approximation for candles ([data grouping](https://www.highcharts.com/docs/stock/data-grouping)). amCharts 5 does the same.
 - **Lightweight Charts expects the app to supply each timeframe** (not fully verified).
 
 **Our answer:** aggregation in the core from one base series (D4).
@@ -47,7 +47,7 @@ Compiled on 2026-12-13 from official docs, release notes and GitHub issues of Tr
 
 | Library | Size |
 |---|---|
-| Lightweight Charts 5.4 | ~62 kB ([bundlephobia](https://bundlephobia.com/package/lightweight-charts)) |
+| Lightweight Charts 5.x | ~60 kB (TanStack comparison; not re-verified: Bundlephobia rate-limited our check) |
 | uPlot | ~22 kB |
 | Highcharts | ~100 kB |
 | D3 | ~90 kB |

@@ -21,7 +21,7 @@ Research behind the feature choices: [research.md](research.md).
 ### D2. Zero runtime dependencies, no framework
 
 - **Choice.** The library is plain TypeScript. It builds to ESM (for bundlers) and IIFE (for a plain `<script>`, a WebView or a CMS page), about 10 kB gzip.
-- **Why.** The brief requires it and forbids React, Vue and Angular. For scale: Lightweight Charts is about 62 kB gzip and uPlot about 22 kB (research.md).
+- **Why.** The brief requires it and forbids React, Vue and Angular. For scale: Lightweight Charts is about 60 kB gzip and uPlot about 22 kB (third-party figures, research.md).
 - **Rejected.**
   - React for the demo. Removed from the stack; the demo is plain TS + CSS.
   - Tailwind. Plain CSS logical properties handle RTL just as well.
@@ -48,7 +48,7 @@ Research behind the feature choices: [research.md](research.md).
 ### D5. Explicit, order-independent update rules
 
 - **Choice.** Every live trade has a sequence number. Each trade gets a verdict: `applied`, `late`, `duplicate`, `invalid` or `stale`. A trade updates high/low/volume always, open only if it is the earliest in its bar, and close only if it is the latest.
-- **Why.** Out-of-order delivery gives the same bars as ordered delivery, and a test shuffles 300 trades with several seeds to prove it. Lightweight Charts throws `Cannot update oldest data` on an older update (#592); its maintainers' answer was "filter it yourself".
+- **Why.** Out-of-order delivery gives the same bars as ordered delivery, and a test shuffles 300 trades with several seeds to prove it. Lightweight Charts throws `Cannot update oldest data` on an older update (#592); the maintainer's answer was "You can ignore these updates yourself".
 - **Also.**
   - Lost messages (a seq jump) are tracked and reported, so the app can backfill.
   - History merges are idempotent, so a backfill can be repeated safely.
@@ -68,7 +68,7 @@ The brief grades live updates, reconnects, duplicates, out-of-order data and mis
 ### D8. Feature A: a data-trust layer
 
 - **Missing intervals** appear as a hatched band with "N missing". Lightweight Charts' request to stop connecting lines over gaps has been open since 2021 (#699).
-- **Stale feed.** "No updates for Ns" appears on the chart, and the last candle turns grey. We found no such indicator in Lightweight Charts or TradingView. TradingView's "Data is delayed" refers to the plan or exchange delay, not feed age.
+- **Stale feed.** "No updates for Ns" appears on the chart, and the last candle turns grey. We found no such indicator in Lightweight Charts or TradingView.
 - **Lost messages** show "N updates lost, refilling" until the backfill lands.
 - **Corrected bars** get a fading outline.
 - **Heartbeats stop when the upstream dies,** so a dead Twelve Data connection shows as stale instead of looking healthy.
