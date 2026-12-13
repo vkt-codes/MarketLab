@@ -9,6 +9,7 @@ const proxy = {
 
 export default defineConfig({
   root: import.meta.dirname,
+  cacheDir: resolve(import.meta.dirname, '../node_modules/.vite-demo'),
   // The built library is served as static files, so embed.html can load it with a plain <script>.
   publicDir: resolve(import.meta.dirname, '../packages/chart/dist'),
   build: {

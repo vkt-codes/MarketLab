@@ -14,8 +14,10 @@
  */
 export interface InputHandlers {
   pan(dx: number): void;
-  zoom(factor: number, x: number): void;
-  hover(p: { x: number; y: number } | null): void;
+  /** Returns false when the zoom did not change (at a limit): the page may then scroll. */
+  zoom(factor: number, x: number): boolean;
+  /** Returns false when the point is outside the plot (no crosshair there). */
+  hover(p: { x: number; y: number } | null): boolean;
   reset(): void;
   /** Click or tap at a point (used for the percent anchor). */
   pick(x: number, y: number, withModifier: boolean): void;
@@ -57,19 +59,22 @@ export function attachInput(el: HTMLElement, h: InputHandlers, signal: AbortSign
     const [a, b] = [...pointers.values()];
     return { dist: Math.hypot(a.x - b.x, a.y - b.y), mid: (a.x + b.x) / 2 };
   };
+  /** New pinch reference whenever the set of fingers changes (also with 3+ fingers). */
+  const rebasePinch = () => {
+    if (pointers.size >= 2) ({ dist: pinchDist, mid: pinchMid } = twoFinger());
+  };
 
   el.addEventListener('pointerdown', (e) => {
     const p = local(e);
     pointers.set(e.pointerId, p);
-    if (pointers.size === 2) {
+    if (pointers.size >= 2) {
       clearTimer();
       mode = 'pinch';
       sticky = false;
       h.hover(null);
-      ({ dist: pinchDist, mid: pinchMid } = twoFinger());
+      rebasePinch();
       return;
     }
-    if (pointers.size > 2) return;
     start = p;
     last = p;
     pressedLong = false;
@@ -136,12 +141,16 @@ export function attachInput(el: HTMLElement, h: InputHandlers, signal: AbortSign
       last = [...pointers.values()][0];
       return;
     }
-    if (pointers.size > 0) return;
+    if (pointers.size > 0) {
+      rebasePinch();
+      return;
+    }
     const p = local(e);
     const moved = Math.abs(p.x - start.x) > MOVE_SLOP || Math.abs(p.y - start.y) > MOVE_SLOP;
     mode = 'none';
     if (e.pointerType === 'mouse') {
-      if (e.type === 'pointerup' && !moved) h.pick(p.x, p.y, e.altKey || e.shiftKey);
+      // Primary button only: Shift+right or middle click must not toggle the anchor.
+      if (e.type === 'pointerup' && !moved && e.button === 0) h.pick(p.x, p.y, e.altKey || e.shiftKey);
       return;
     }
     if (e.type !== 'pointerup') {
@@ -151,8 +160,10 @@ export function attachInput(el: HTMLElement, h: InputHandlers, signal: AbortSign
     }
     if (pressedLong) return; // the long press just pinned the crosshair: keep it
     if (wasCross && sticky) {
-      // A short tap on a pinned crosshair removes it; a drag leaves it where it was dropped.
-      if (!moved) unpin();
+      // A short tap on a pinned crosshair removes it; a drag leaves it where it was dropped,
+      // unless it was dropped outside the plot (on an axis): then it is unpinned too,
+      // so it cannot stay invisible and keep blocking page scroll.
+      if (!moved || !h.hover(p)) unpin();
       return;
     }
     if (wasPending && !moved) h.pick(p.x, p.y, false);
@@ -177,18 +188,21 @@ export function attachInput(el: HTMLElement, h: InputHandlers, signal: AbortSign
   el.addEventListener('wheel', (e) => {
     const p = local(e);
     // Horizontal wheel / trackpad swipe pans; vertical zooms.
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
     if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-      h.pan(-e.deltaX);
-    } else {
-      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
-      h.zoom(Math.exp((-e.deltaY * unit) / 500), p.x);
+      h.pan(-e.deltaX * unit);
+      e.preventDefault();
+    } else if (h.zoom(Math.exp((-e.deltaY * unit) / 500), p.x)) {
+      // Only take the wheel while it zooms: at a zoom limit the page scrolls as usual.
+      e.preventDefault();
     }
-    e.preventDefault();
   }, { signal, passive: false });
 
   el.addEventListener('dblclick', () => h.reset(), opts);
 
   el.addEventListener('keydown', (e) => {
+    // Ctrl/Cmd/Alt combinations belong to the browser (Ctrl +/- is page zoom).
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key;
     if (k === 'ArrowLeft') h.pan(40);
     else if (k === 'ArrowRight') h.pan(-40);

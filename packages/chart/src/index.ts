@@ -1,3 +1,4 @@
+import { decimalsFor, niceStep } from './core/math/price-scale.ts';
 import { ChartModel, type Frame, type ViewDescription } from './core/state/model.ts';
 import type { Bar, BarUpdate, FeedStats, Gap, SeqGap, Timeframe, Trade, TradeVerdict } from './core/types.ts';
 import { attachInput } from './input/pointer.ts';
@@ -71,7 +72,7 @@ export interface Chart {
   scrollToRealtime(): void;
   /** Manual size when autoSize is false. */
   resize(width: number, height: number): void;
-  setOptions(opts: Pick<ChartOptions, 'theme' | 'locale' | 'dir' | 'labels' | 'timeZone'>): void;
+  setOptions(opts: Pick<ChartOptions, 'theme' | 'locale' | 'dir' | 'labels' | 'timeZone' | 'ariaLabel'>): void;
   /** Feed statistics: applied, late, duplicate, invalid, stale, revised, seq gaps. */
   stats(): FeedStats & { bars: number; seqGaps: SeqGap[]; confirmedSeq: number };
   /** Missing intervals currently on screen. */
@@ -113,7 +114,16 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
   const ac = new AbortController();
   const listeners = new Map<keyof ChartEvents, Set<Listener<never>>>();
   const emit = <K extends keyof ChartEvents>(k: K, v: ChartEvents[K]) => {
-    for (const fn of listeners.get(k) ?? []) (fn as Listener<ChartEvents[K]>)(v);
+    for (const fn of listeners.get(k) ?? []) {
+      // A throwing listener must not break input or rendering: report it asynchronously.
+      try {
+        (fn as Listener<ChartEvents[K]>)(v);
+      } catch (err) {
+        queueMicrotask(() => {
+          throw err;
+        });
+      }
+    }
   };
 
   let width = 0;
@@ -124,11 +134,23 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
   let lastSeqGapKey = '';
   let olderAsked = -1;
 
-  const layout = () => {
+  let axisRight = 56;
+  /** Width the price axis needs for the current prices and their decimals. */
+  const neededAxis = () => {
     const bars = model.bars();
     const lastBar = bars[bars.length - 1];
-    const axisRight = Math.max(56, renderer.axisWidth(lastBar ? lastBar.h * 1.1 : 1000, 2));
+    if (!lastBar) return 56;
+    const sample = Math.max(Math.abs(lastBar.h), Math.abs(lastBar.l)) * 1.1;
+    const decimals = decimalsFor(niceStep(Math.max(Math.abs(lastBar.c) * 0.0005, 1e-8)));
+    return Math.max(56, renderer.axisWidth(sample, decimals));
+  };
+  const layout = () => {
+    axisRight = neededAxis();
     model.setLayout({ width, height, axisRight, axisBottom: 28 });
+  };
+  /** Re-layout only when live prices need a wider axis (e.g. 9,999.99 -> 10,000.00). */
+  const relayoutIfNeeded = () => {
+    if (neededAxis() !== axisRight) layout();
   };
 
   const draw = () => {
@@ -161,23 +183,42 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
     }
   };
 
-  const setSize = (w: number, h: number) => {
-    width = Math.max(0, Math.floor(w));
-    height = Math.max(0, Math.floor(h));
-    renderer.resize(width, height, win.devicePixelRatio || 1);
+  let dpr = win.devicePixelRatio || 1;
+  /**
+   * Resizing the canvas clears it, so draw right away instead of waiting for the next
+   * frame (that waiting showed one blank frame per resize). Same size: nothing to do.
+   */
+  const setSize = (w: number, h: number, force = false) => {
+    const nw = Math.max(0, Math.floor(w));
+    const nh = Math.max(0, Math.floor(h));
+    const nd = win.devicePixelRatio || 1;
+    if (!force && nw === width && nh === height && nd === dpr) return;
+    width = nw;
+    height = nh;
+    dpr = nd;
+    renderer.resize(width, height, dpr);
     layout();
-    schedule();
+    baseDirty = true;
+    if (raf) win.cancelAnimationFrame(raf);
+    draw();
   };
 
   attachInput(renderer.root, {
     pan: (dx) => { model.pan(dx); afterView(); },
-    zoom: (f, x) => { model.zoom(f, x); afterView(); },
+    zoom: (f, x) => {
+      const before = model.time.spacing;
+      model.zoom(f, x);
+      afterView();
+      return model.time.spacing !== before;
+    },
     keyZoom: (f) => { model.zoom(f, model.time.width / 2); afterView(); },
     hover: (p) => {
       model.setPointer(p);
       const ch = model.frame(Date.now()).crosshair;
-      emit('crosshair', ch ? { bar: ch.bar, price: ch.price } : null);
+      // A copy: listeners must not be able to change the chart's data.
+      emit('crosshair', ch ? { bar: ch.bar ? { ...ch.bar } : null, price: ch.price } : null);
       schedule(false);
+      return ch !== null;
     },
     reset: () => { model.reset(); schedule(); },
     pick: (x, _y, mod) => {
@@ -191,7 +232,22 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
   // Measure right away, so the chart has a size (and describe() a range) before the first
   // frame; the observer then follows every later change.
   const rect = container.getBoundingClientRect();
-  setSize(rect.width, rect.height);
+  setSize(rect.width, rect.height, true);
+  // Moving the window to a screen with another pixel density does not resize anything:
+  // listen for the density itself, so the canvas stays sharp.
+  const watchDpr = () => {
+    if (destroyed || typeof win.matchMedia !== 'function') return;
+    win.matchMedia(`(resolution: ${dpr}dppx)`).addEventListener('change', () => {
+      setSize(width, height);
+      watchDpr();
+    }, { once: true, signal: ac.signal });
+  };
+  watchDpr();
+  // Visible keyboard focus (the canvas root is focusable).
+  renderer.root.addEventListener('focus', () => {
+    if (renderer.root.matches(':focus-visible')) renderer.root.style.outline = `2px solid ${renderer.opts.theme.accent}`;
+  }, { signal: ac.signal });
+  renderer.root.addEventListener('blur', () => (renderer.root.style.outline = 'none'), { signal: ac.signal });
   let ro: ResizeObserver | undefined;
   if (opts.autoSize !== false && typeof win.ResizeObserver === 'function') {
     ro = new win.ResizeObserver((entries) => {
@@ -244,6 +300,7 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
       const now = Date.now();
       const out = trades.map((t) => model.applyTrade(t, now));
       checkSeqGaps();
+      relayoutIfNeeded();
       schedule();
       return out;
     },
@@ -251,6 +308,7 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
       alive();
       const now = Date.now();
       const out = updates.map((u) => model.applyBar(u, now));
+      relayoutIfNeeded();
       schedule();
       return out;
     },
@@ -261,12 +319,16 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
     },
     setTimeframe(tf) {
       alive();
+      if (tf === model.timeframe) return;
       model.setTimeframe(tf);
       layout();
       afterView();
       emit('timeframe', tf);
     },
-    getTimeframe: () => model.timeframe,
+    getTimeframe: () => {
+      alive();
+      return model.timeframe;
+    },
     setSeries(o) {
       alive();
       series = { type: o.type ?? series.type, volume: o.volume ?? series.volume };
@@ -277,7 +339,7 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
     setPercentAnchor(t) {
       alive();
       model.setAnchorTime(t);
-      emit('anchor', t);
+      emit('anchor', model.anchorTime);
       schedule();
     },
     scrollToRealtime() {
@@ -291,25 +353,35 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
     },
     setOptions(o) {
       alive();
-      opts = { ...opts, ...o };
+      const next = { ...opts, ...o };
+      // Validated by the renderer before any state changes: a bad locale throws, nothing breaks.
       renderer.setOptions({
         series: series.type,
-        theme: resolveTheme(opts.theme),
-        labels: { ...EN, ...opts.labels },
-        locale: opts.locale ?? 'en',
-        dir: opts.dir ?? 'ltr',
-        timeZone: opts.timeZone,
+        theme: resolveTheme(next.theme),
+        labels: { ...EN, ...next.labels },
+        locale: next.locale ?? 'en',
+        dir: next.dir ?? 'ltr',
+        timeZone: next.timeZone,
       });
+      opts = next;
+      if (o.ariaLabel !== undefined) renderer.root.setAttribute('aria-label', o.ariaLabel);
       layout();
       schedule();
     },
-    stats: () => model.stats(),
-    gapsInView: () => model.gapsInView(),
+    stats: () => {
+      alive();
+      return model.stats();
+    },
+    gapsInView: () => {
+      alive();
+      return model.gapsInView();
+    },
     describe: () => {
       alive();
       return model.describe(Date.now());
     },
     on(event, fn) {
+      alive();
       let set = listeners.get(event);
       if (!set) listeners.set(event, (set = new Set()));
       set.add(fn);

@@ -146,3 +146,89 @@ test('public API from a plain script: kline updates, series types, verdicts and 
   expect(r.view.feed.stale).toBe(false);
   expect(errors).toEqual([]);
 });
+
+test('API contract after the review: copies, errors after destroy, safe options, any colour', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/embed.html');
+  await expect(page.locator('#c canvas')).toHaveCount(2);
+  const box = (await page.locator('#c').boundingBox())!;
+  await page.evaluate(() => {
+    type C = { on(e: string, f: (v: unknown) => void): () => void };
+    const w = window as unknown as { __chart: C; __hovered?: { bar: { c: number } | null } };
+    w.__chart.on('crosshair', (v) => {
+      const x = v as { bar: { c: number } | null } | null;
+      if (x?.bar) x.bar.c = -999; // a listener tries to change the data
+      w.__hovered = x ?? undefined;
+    });
+  });
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+  const r = await page.evaluate(() => {
+    type C = {
+      describe(): { hovered: { c: number } | null };
+      setOptions(o: object): void;
+      setSeries(o: object): void;
+      setTimeframe(t: string): void;
+      on(e: string, f: (v: unknown) => void): () => void;
+      stats(): unknown;
+      getTimeframe(): string;
+      destroy(): void;
+    };
+    const chart = (window as unknown as { __chart: C }).__chart;
+    const hovered = chart.describe().hovered;
+    let badTz = 'no error';
+    try {
+      chart.setOptions({ timeZone: 'Not/AZone' });
+    } catch (e) {
+      badTz = (e as Error).name;
+    }
+    // The chart still works after the rejected option.
+    chart.setOptions({ theme: { ...{ bg: '#fff', text: '#111', muted: '#666', grid: '#eee', up: 'rgb(0,150,0)', down: 'rgb(200,0,0)', volUp: 'rgba(0,150,0,.3)', volDown: 'rgba(200,0,0,.3)', crosshair: '#888', label: '#111', labelText: '#fff', gap: 'orange', stale: 'gray', accent: 'rgb(47, 91, 255)' } } });
+    chart.setSeries({ type: 'area' });
+    let tfEvents = 0;
+    chart.on('timeframe', () => tfEvents++);
+    chart.setTimeframe('1m'); // same as current: no event
+    chart.setTimeframe('5m');
+    chart.destroy();
+    const after: string[] = [];
+    for (const call of [() => chart.stats(), () => chart.getTimeframe(), () => chart.on('anchor', () => {})]) {
+      try {
+        call();
+        after.push('no error');
+      } catch (e) {
+        after.push((e as Error).message);
+      }
+    }
+    return { hovered, badTz, tfEvents, after };
+  });
+  expect(r.hovered?.c).not.toBe(-999); // the listener got a copy
+  expect(r.badTz).toBe('RangeError');
+  expect(r.tfEvents).toBe(1);
+  expect(r.after).toEqual(['chart is destroyed', 'chart is destroyed', 'chart is destroyed']);
+  expect(errors).toEqual([]);
+});
+
+test('resizing never shows a blank frame', async ({ page }) => {
+  await page.goto('/embed.html');
+  await expect(page.locator('#c canvas')).toHaveCount(2);
+  const blank = await page.evaluate(async () => {
+    const box = document.getElementById('c')!;
+    const base = box.querySelector('canvas')!;
+    const ink = () => {
+      const d = base.getContext('2d')!.getImageData(0, 0, base.width, base.height).data;
+      let n = 0;
+      for (let i = 3; i < d.length; i += 64) if (d[i] > 0) n++;
+      return n;
+    };
+    let blanks = 0;
+    for (let i = 0; i < 20; i++) {
+      box.style.width = `${300 + (i % 5) * 120}px`;
+      // Check at the next frame, before anything else could repaint.
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      if (ink() === 0) blanks++;
+    }
+    return blanks;
+  });
+  expect(blank).toBe(0);
+});

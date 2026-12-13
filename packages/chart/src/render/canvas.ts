@@ -101,15 +101,18 @@ export class CanvasRenderer {
       c.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
       this.root.appendChild(c);
     }
-    container.appendChild(this.root);
     this.bctx = this.base.getContext('2d')!;
     this.octx = this.over.getContext('2d')!;
+    // Options first: an invalid locale or time zone throws before anything joins the page.
     this.setOptions(opts);
+    container.appendChild(this.root);
   }
 
   setOptions(opts: RenderOptions): void {
-    this.opts = opts;
     const tz = opts.timeZone;
+    // Build the formatters before changing any state: a bad locale/time zone throws here.
+    new Intl.DateTimeFormat(opts.locale, { timeZone: tz });
+    this.opts = opts;
     this.fmtTime = new Intl.DateTimeFormat(opts.locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: tz });
     this.fmtDay = new Intl.DateTimeFormat(opts.locale, { day: 'numeric', month: 'short', timeZone: tz });
     this.fmtFull = new Intl.DateTimeFormat(opts.locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: tz });
@@ -199,7 +202,8 @@ export class CanvasRenderer {
       ctx.setLineDash([]);
       ctx.fillStyle = t.gap;
       ctx.textAlign = 'center';
-      ctx.fillText(this.tr(this.opts.labels.gap, g.missing), x, 14);
+      // Below the legend row (which may wrap to two lines on narrow screens).
+      ctx.fillText(this.tr(this.opts.labels.gap, g.missing), x, 52);
     }
 
     // Volume.
@@ -218,22 +222,33 @@ export class CanvasRenderer {
       const lastC = f.candles[f.candles.length - 1];
       const color = stale ? t.stale : t.accent;
       if (type === 'area') {
-        const g = ctx.createLinearGradient(0, 0, 0, f.volumeTop);
-        g.addColorStop(0, t.accent + '55');
-        g.addColorStop(1, t.accent + '05');
-        ctx.fillStyle = g;
+        // Any CSS colour works: transparency comes from globalAlpha, not from editing the string.
+        ctx.fillStyle = t.accent;
+        ctx.globalAlpha = 0.18;
+        // One filled segment per run of bars without a gap.
+        let start = first;
         ctx.beginPath();
         ctx.moveTo(first.x, f.volumeTop);
-        for (const c of f.candles) ctx.lineTo(c.x, c.c);
+        f.candles.forEach((c, i) => {
+          if (i > 0 && c.gapBefore) {
+            ctx.lineTo(f.candles[i - 1].x, f.volumeTop);
+            ctx.lineTo(start.x, f.volumeTop);
+            ctx.moveTo(c.x, f.volumeTop);
+            start = c;
+          }
+          ctx.lineTo(c.x, c.c);
+        });
         ctx.lineTo(lastC.x, f.volumeTop);
-        ctx.closePath();
+        ctx.lineTo(start.x, f.volumeTop);
         ctx.fill();
+        ctx.globalAlpha = 1;
       }
       ctx.strokeStyle = color;
       ctx.lineWidth = 2;
       ctx.lineJoin = 'round';
       ctx.beginPath();
-      f.candles.forEach((c, i) => (i === 0 ? ctx.moveTo(c.x, c.c) : ctx.lineTo(c.x, c.c)));
+      // The line breaks at missing intervals instead of drawing across them.
+      f.candles.forEach((c, i) => (i === 0 || c.gapBefore ? ctx.moveTo(c.x, c.c) : ctx.lineTo(c.x, c.c)));
       ctx.stroke();
       ctx.lineWidth = 1;
       for (const c of f.candles) {
@@ -252,8 +267,8 @@ export class CanvasRenderer {
     // Candles.
     for (let i = 0; i < f.candles.length && type === 'candles'; i++) {
       const c = f.candles[i];
-      const isLast = i === f.candles.length - 1 && f.last !== null;
-      const color = isLast && stale ? t.stale : c.up ? t.up : t.down;
+      // Only the newest bar of the series greys out when stale, not the last one on screen.
+      const color = c.newest && stale ? t.stale : c.up ? t.up : t.down;
       ctx.fillStyle = color;
       const x = Math.round(c.x);
       ctx.fillRect(x, Math.round(c.h), 1, Math.max(1, Math.round(c.l - c.h)));
@@ -286,11 +301,12 @@ export class CanvasRenderer {
       const w = ctx.measureText(label).width + 12;
       const lx = Math.min(Math.max(ax - w / 2, 2), plot.w - w - 2);
       ctx.fillStyle = t.accent;
-      ctx.fillRect(lx, 26, w, 18);
+      const ty = f.volumeTop - 26;
+      ctx.fillRect(lx, ty, w, 18);
       ctx.fillStyle = '#fff';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(label, lx + w / 2, 35);
+      ctx.fillText(label, lx + w / 2, ty + 9);
       ctx.textBaseline = 'alphabetic';
       ctx.direction = 'ltr';
     }
@@ -332,11 +348,16 @@ export class CanvasRenderer {
     ctx.textAlign = 'center';
     // Dates may contain words (e.g. Arabic month names): use the locale's direction.
     ctx.direction = this.opts.dir;
+    // A date label wherever the day changes in the display time zone (not UTC midnight).
+    let prevDay = '';
     for (const tt of f.timeTicks) {
+      const day = this.fmtDay.format(tt.t);
+      const isDay = prevDay !== '' && day !== prevDay;
+      prevDay = day;
       // Skip labels that would be cut by the edges.
       if (tt.x < 24 || tt.x > plot.w - 24) continue;
-      ctx.fillStyle = tt.day ? t.text : t.muted;
-      ctx.fillText((tt.day ? this.fmtDay : this.fmtTime).format(tt.t), tt.x, plot.h + 14);
+      ctx.fillStyle = isDay ? t.text : t.muted;
+      ctx.fillText(isDay ? day : this.fmtTime.format(tt.t), tt.x, plot.h + 14);
     }
 
     // Last price label on the axis.
@@ -387,7 +408,7 @@ export class CanvasRenderer {
     if (ch.bar) {
       const text = this.fmtFull.format(ch.bar.t);
       const w = ctx.measureText(text).width + 12;
-      const x = Math.min(Math.max(ch.x - w / 2, 0), plot.w - w);
+      const x = Math.max(0, Math.min(ch.x - w / 2, plot.w - w));
       ctx.fillStyle = t.label;
       ctx.fillRect(x, plot.h + 2, w, 20);
       ctx.fillStyle = t.labelText;
@@ -495,7 +516,7 @@ export class CanvasRenderer {
 
   private tag(ctx: CanvasRenderingContext2D, x: number, y: number, text: string, bg: string, fg: string): void {
     ctx.font = FONT;
-    const w = Math.min(this.w - x, ctx.measureText(text).width + 14);
+    const w = Math.max(0, Math.min(this.w - x, ctx.measureText(text).width + 14));
     ctx.fillStyle = bg;
     ctx.fillRect(x, Math.round(y - 10), w, 20);
     ctx.fillStyle = fg;

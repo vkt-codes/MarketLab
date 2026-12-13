@@ -28,7 +28,8 @@ export interface Frame {
   plot: { x: number; y: number; w: number; h: number };
   volumeTop: number;
   spacing: number;
-  candles: { x: number; o: number; h: number; l: number; c: number; v: number; up: boolean; revised: number }[];
+  /** `gapBefore`: bars are missing right before this one (lines break there); `newest`: the last bar of the series. */
+  candles: { x: number; o: number; h: number; l: number; c: number; v: number; up: boolean; revised: number; gapBefore: boolean; newest: boolean }[];
   /** Missing intervals on screen: x between the two bars around the hole. */
   gaps: { x: number; missing: number; from: number; to: number }[];
   priceTicks: { y: number; value: number }[];
@@ -335,6 +336,8 @@ export class ChartModel {
         v: maxV > 0 && volH > 0 ? (b.v / maxV) * volH : 0,
         up: b.c >= b.o,
         revised: rev,
+        gapBefore: i > 0 && b.t - bars[i - 1].t > this.view.interval,
+        newest: i === last,
       });
     }
 
