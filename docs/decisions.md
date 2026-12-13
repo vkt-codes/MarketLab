@@ -1,0 +1,129 @@
+# Decisions log
+
+Every significant choice made while building MarketLab Chart: what we picked, what we rejected, why, and what it cost us. The last section lists things that did not work the first time and how we found them.
+
+Research behind the feature choices: [research.md](research.md).
+
+## Architecture
+
+### D1. Three layers, and the core cannot reach the platform
+
+- **Choice.** `packages/chart/src/core` holds data, update rules and scale math, and has no DOM. `render/` draws with Canvas 2D. `input/` turns pointer, wheel and keyboard events into core commands. The core outputs a plain `Frame` (numbers and arrays), and the renderer only draws that frame.
+- **Why.** The brief asks for logic that ports to Flutter "without untangling spaghetti". A `Frame` is the contract a Flutter `CustomPainter` would consume. The core files map 1:1 to Dart classes.
+- **How it is enforced** (not just promised):
+  - the core compiles under its own `tsconfig.core.json` with `lib: ["es2025"]` and no DOM types, so `window` in the core is a compile error;
+  - ESLint forbids browser globals and timers in the core, and forbids it importing `render/` or `input/`;
+  - tests assert zero runtime dependencies and that every library import resolves inside `packages/chart/src`.
+
+  We verified each guard by adding a violating file and watching it fail.
+- **Rejected.** A single chart class mixing state and drawing, as most libraries do. It is faster to write, but the brief grades portability.
+
+### D2. Zero runtime dependencies, no framework
+
+- **Choice.** The library is plain TypeScript. It builds to ESM (for bundlers) and IIFE (for a plain `<script>`, a WebView or a CMS page), about 10 kB gzip.
+- **Why.** The brief requires it and forbids React, Vue and Angular. For scale: Lightweight Charts is about 62 kB gzip and uPlot about 22 kB (research.md).
+- **Rejected.**
+  - React for the demo. Removed from the stack; the demo is plain TS + CSS.
+  - Tailwind. Plain CSS logical properties handle RTL just as well.
+
+### D3. Index-based time axis measured from the last bar
+
+- **Choice.** Bars are evenly spaced (like trading terminals), and `x` is computed from the last bar: `x(i) = width - (last + rightOffset - i + 0.5) * spacing`.
+- **Why.**
+  - Prepending older history never moves what is on screen.
+  - While the user looks at the past, new live bars do not scroll the view (the offset compensates). Lightweight Charts needed a fix for time-scale jumps during a drag (5.3.0 release notes).
+  - Zoom keeps the bar under the cursor fixed (tested).
+- **Trade-off.** Gaps do not stretch the axis. We make them visible instead (D8).
+
+### D4. Timeframes are aggregated in the core from 1-minute bars
+
+- **Choice.** The core stores one base series, and 5m/15m/1h are views over it, rebuilt incrementally from the earliest changed bucket.
+- **Why.**
+  - Switching timeframe cannot show inconsistent candles, because there is one source of truth.
+  - A live tick updates one place.
+  - The intra-bar path (D9) is almost free.
+  - Highcharts and amCharts aggregate client-side; Lightweight Charts makes the app supply each timeframe (research.md).
+- **Trade-off.** Memory is bounded by a base-bar cap (50k bars by default).
+
+### D5. Explicit, order-independent update rules
+
+- **Choice.** Every live trade has a sequence number. Each trade gets a verdict: `applied`, `late`, `duplicate`, `invalid` or `stale`. A trade updates high/low/volume always, open only if it is the earliest in its bar, and close only if it is the latest.
+- **Why.** Out-of-order delivery gives the same bars as ordered delivery, and a test shuffles 300 trades with several seeds to prove it. Lightweight Charts throws `Cannot update oldest data` on an older update (#592); its maintainers' answer was "filter it yourself".
+- **Also.**
+  - Lost messages (a seq jump) are tracked and reported, so the app can backfill.
+  - History merges are idempotent, so a backfill can be repeated safely.
+  - Memory for bars, ticks and seen sequence numbers is bounded.
+
+### D6. A correction is a price change; a volume-only change is a silent fill
+
+- **Choice.** When merged history changes a bar's prices, the bar is highlighted as corrected. When only volume changes, it updates silently.
+- **Why.** The Twelve Data price stream has no trade sizes, so the server's periodic REST reconciliation fills in volume. Treating that as a correction would make every bar flash, which is noise rather than information.
+
+## Product features (research first, then build)
+
+### D7. Our focus: a chart you can trust while the feed misbehaves
+
+The brief grades live updates, reconnects, duplicates, out-of-order data and missing intervals. Research showed these are the places where existing tools push work onto the app or hide problems (research.md). So we built the core reliably, then two features on top that existing tools lack:
+
+### D8. Feature A: a data-trust layer
+
+- **Missing intervals** appear as a hatched band with "N missing". Lightweight Charts' request to stop connecting lines over gaps has been open since 2021 (#699).
+- **Stale feed.** "No updates for Ns" appears on the chart, and the last candle turns grey. We found no such indicator in Lightweight Charts or TradingView. TradingView's "Data is delayed" refers to the plan or exchange delay, not feed age.
+- **Lost messages** show "N updates lost, refilling" until the backfill lands.
+- **Corrected bars** get a fading outline.
+- **Heartbeats stop when the upstream dies,** so a dead Twelve Data connection shows as stale instead of looking healthy.
+
+### D9. Feature B: the price path inside a candle
+
+- **What.** Hovering or long-pressing a candle shows how price moved inside it. The path comes from trades when we have them, and from 1m bars inside a higher-timeframe candle otherwise.
+- **Why.** We found no built-in equivalent. TradingView's workarounds (Bar Replay, Bar Magnifier, Pine's `request.security_lower_tf`) all need a lower timeframe.
+- **Honesty.** The inset says which source it used, or "No intra-bar data".
+
+### D10. Feature C: percent change from any chosen bar
+
+Alt+click a bar, or use the button, to rescale the axis to percent change from that bar. Both Lightweight Charts and TradingView anchor percent mode at the first visible bar only (research.md).
+
+### Left out on purpose
+
+- **Indicators and drawing tools.** They are broad but shallow, they would not be reliable in the time we had, and the brief rewards depth.
+- **A range-measure tool.** TradingView already has Shift+click measure, so it would not be "missing".
+- **WebGL.** Canvas 2D renders only the visible bars easily, and WebGL would add complexity without visible benefit here.
+
+## Data sources
+
+### D11. Two sources behind one contract: Twelve Data (live) and a simulation
+
+- **Choice.**
+  - The stand serves both. The simulation is reproducible and can break on demand. Live is real.
+  - Both emit the same messages: sequence numbers are assigned by our server, and prices are decimal strings.
+  - The chart does not know which source it is drawing.
+- **Why.** Real data convinces; reproducible faults prove robustness. The first plan was simulation only, and it changed when real-data access was granted.
+
+### D12. One upstream connection, fanned out
+
+- **Choice.** The server holds exactly one WebSocket to Twelve Data for all symbols and fans it out to any number of browsers. History is fetched once and served from the server's cache.
+- **Why.** The plan allows 3 connections per key, so a per-user connection would break at the fourth visitor. A test opens 10 clients and asserts 1 upstream connection. Another test asserts that a reconnect never opens a second one.
+- **Also.** Client history requests cost no API credits (tested). The server reconciles with REST every 5 minutes.
+
+### D13. The API key never reaches the browser
+
+- **Choice.** The key lives in the server environment (`.env` locally, a secret variable in the deployment). It is sent in headers, never in URLs, because URLs end up in logs (tested).
+- **Why.** Nothing in client-side code can be protected. We do not pretend otherwise, so the key is not there.
+- **Without a key** Live is reported as unavailable with the reason, and the simulation keeps working. A judge without a key can still run everything.
+
+### D14. Faults are per connection
+
+- **Choice.** Fault toggles (duplicates, reordering, drops) and actions (disconnect, silence) travel on the visitor's own WebSocket and affect only that connection. "Trading halt" and "bar correction" change the shared simulated market, and the UI says so.
+- **Why.** On a public link, a global fault switch would let one visitor break the demo for everyone, judges included.
+- **Limits.** Max 200 browser connections (close code 1013 above that), and one fault action per second per connection.
+
+## What did not work the first time
+
+1. **The order-independence test failed.** Without history, a late trade for an earlier minute was marked `stale`. A trade is now stale only before the history start or before bars dropped by the memory limit.
+2. **Twelve Data timestamps are minute-aligned.** The docs do not say so; we found it on the real feed, where every price in a minute carried the same time. That would have collapsed the intra-bar path to one point. Inside the reported minute we now use the server's receive time.
+3. **No volume on crypto prices.** The empty volume pane took 20% of the chart, so it is now shown only when there is volume.
+4. **A global fault panel.** It was fine locally, but wrong for a public link (D14).
+5. **The `.gitignore` rule `Test/` also hid `packages/chart/test`** on a case-insensitive file system. We noticed the commit had no tests; the rule is now anchored to the repo root.
+6. **A Vite cache inside `packages/chart` made Vitest intermittently lose its runner.** We moved the build cache out of the package.
+7. **A commit chain reported success while lint had failed,** because the output was piped through `grep`. Checks now use the real exit code before every commit.
+8. **The first demo e2e test was too easy.** Trades already covered by loaded history also count as duplicates, so "duplicates > 0" passed without any fault. The test now measures the increase after enabling the fault.
