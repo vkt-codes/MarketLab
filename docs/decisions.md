@@ -117,6 +117,17 @@ Alt+click a bar, or use the button, to rescale the axis to percent change from t
 - **Why.** On a public link, a global fault switch would let one visitor break the demo for everyone, judges included.
 - **Limits.** Max 200 browser connections (close code 1013 above that), and one fault action per second per connection.
 
+## Touch on real phones
+
+### D17. A pinned crosshair, and claiming our gestures explicitly
+
+- **Pinned crosshair.**
+  - **Before:** a long press showed the crosshair only while the finger was down, which makes reading values awkward.
+  - **Now** (feedback from testing on a real phone): a long press pins the crosshair. After lifting, dragging moves it and does not scroll the page; a short tap removes it.
+  - **Tested** with real touch pointer events in e2e.
+- **Claiming our gestures.** Chrome on Android honoured `touch-action: pan-y`, but in Samsung Internet a pinch zoomed the whole page. Some browsers (Samsung Internet with forced zoom, iOS Safari) do not fully honour `touch-action`. So the chart also calls `preventDefault` on two-finger touch moves, on moves while the crosshair is pinned, and on iOS gesture events. A one-finger vertical swipe stays with the page.
+- **Theme in browsers with their own dark mode.** An explicit Light or Dark choice sets `<meta name="color-scheme" content="only light|dark">`, so a browser's forced dark mode leaves the page alone. Samsung Internet showed a dark page around a light chart. Whether this meta fully fixes it there still needs confirmation on the device.
+
 ## Proving "no memory leaks"
 
 ### D16. Bounds, not hopes: structural soak tests plus GC-backed browser checks
@@ -158,3 +169,5 @@ Alt+click a bar, or use the button, to rescale the axis to percent change from t
 11. **Alt+click has no phone equivalent.** The mobile e2e run failed on the percent anchor, which was correct: there is no Alt on a phone. The touch path is a long-press (crosshair), then the "% from a bar" button. It now has its own e2e test with real touch pointer events.
 12. **A false "bar corrected" on the public deployment.** After a reconnect, the backfill can carry the still-forming bar slightly ahead of the client, because a trade is still in flight. The core counted that catch-up as a price correction. Now, in a backfill, only closed bars can be corrections. Found by driving the deployed demo and reading its counters.
 13. **Our first leak mutation was not a leak.** We removed the listener cleanup from `destroy()` and expected the leak test to fail; it passed. The listeners hang on the chart's root element, and `destroy()` detaches it, so the garbage collector frees both. What really keeps a destroyed chart alive is anything reachable from the window: timers, animation frames, observers. Mutating the interval proved the test catches that.
+14. **A rare gap in the simulation.** If the stand starts in the last milliseconds of a minute, the first live trade lands in the next minute, and the current minute had no bar. A test caught it by chance. History now includes the current minute, and a test pins the race.
+15. **Known issue: Vitest sometimes fails to load all test files on the first run after edits** ("failed to find the runner"); the immediate rerun passes. We moved one cache that made it frequent (item 6), but the rest is not explained yet. Every commit is gated on a full passing run.

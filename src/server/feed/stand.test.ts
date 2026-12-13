@@ -39,6 +39,19 @@ const until = async (cond: () => boolean, ms = 3000) => {
   }
 };
 
+describe('synthetic market', () => {
+  it('created in the last moment of a minute, it leaves no empty current minute', async () => {
+    const { Market } = await import('./market.ts');
+    const minute = Math.floor(Date.now() / 60_000) * 60_000;
+    const created = minute + 59_999;
+    const m = new Market(created);
+    m.tick(created + 20); // first live trade lands in the next minute
+    const h = m.history('NOVA', { from: minute - 5 * 60_000, limit: 100 });
+    const ts = h.bars.map((b) => b.t);
+    expect(ts.slice(-3)).toEqual([minute - 60_000, minute, minute + 60_000]);
+  });
+});
+
 describe('demo stand', () => {
   it('serves history with a gap, decimal strings and lastSeq', async () => {
     const { http } = await start();

@@ -3,12 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Tells browsers with their own dark modes (e.g. Samsung Internet) that the page handles both. -->
+<meta name="color-scheme" content="light dark">
 <title>MarketLab Chart</title>
 <link rel="stylesheet" href="./style.css">
 </head>
 <body>
 <header class="top">
-  <h1 data-i18n="title">MarketLab Chart</h1>
+  <div class="titlebar">
+    <h1 data-i18n="title">MarketLab Chart</h1>
+    <button type="button" id="settings-open" class="icon" data-i18n-label="settings" aria-label="Settings" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.5 7.5 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.6 7.6 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.5 7.5 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.6 7.6 0 0 0 1.7-1l2.4 1 2-3.4zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>
+    </button>
+  </div>
   <div class="controls">
     <label><span data-i18n="source">Data</span>
       <select id="source"></select>
@@ -17,28 +24,38 @@
       <select id="symbol"></select>
     </label>
     <div class="tfs" id="tfs" role="group" data-i18n-label="timeframe" aria-label="Timeframe"></div>
-    <label><span data-i18n="theme">Theme</span>
-      <select id="theme"></select>
-    </label>
+  </div>
+</header>
+<dialog id="settings" aria-labelledby="settings-title">
+  <form method="dialog" class="dlg">
+    <h2 id="settings-title" data-i18n="settings">Settings</h2>
     <!-- Always in English: easy to find again after switching to an unfamiliar language. -->
     <label><span lang="en" dir="ltr">Language</span>
       <select id="lang"></select>
     </label>
-  </div>
-</header>
+    <label><span data-i18n="theme">Theme</span>
+      <select id="theme"></select>
+    </label>
+    <button type="submit" id="settings-close" data-i18n="close">Close</button>
+  </form>
+</dialog>
 <main class="layout">
   <section class="chart-wrap">
     <div id="chart" class="chart"></div>
     <div class="under">
       <span class="status" id="status" data-state="connecting"></span>
-      <button type="button" id="pct" data-i18n="percent">% from a bar</button>
-      <button type="button" id="now" data-i18n="live_edge">Go to now</button>
+      <!-- One group: if a button does not fit, both move to the next line together. -->
+      <div class="btns">
+        <button type="button" id="pct" data-i18n="percent">% from a bar</button>
+        <button type="button" id="now" data-i18n="live_edge">Go to now</button>
+      </div>
     </div>
     <p class="hint" data-i18n="percentHint"></p>
     <p class="hint" id="srcnote"></p>
   </section>
   <aside class="panel">
-    <h2 data-i18n="stress">Stress the feed</h2>
+    <details class="stress" id="stress">
+    <summary><h2 data-i18n="stress">Stress the feed</h2></summary>
     <p class="hint" data-i18n="stressHint"></p>
     <div class="toggles">
       <label class="sw"><input type="checkbox" id="duplicates"><span data-i18n="duplicates"></span></label>
@@ -51,6 +68,7 @@
       <button type="button" data-action="halt" data-sim-only data-i18n="halt"></button>
       <button type="button" data-action="correction" data-sim-only data-i18n="correction"></button>
     </div>
+    </details>
     <h2 data-i18n="counters">What the chart handled</h2>
     <dl class="counters" id="counters"></dl>
   </aside>

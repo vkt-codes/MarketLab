@@ -57,7 +57,9 @@ class SymbolMarket {
     // Pre-generate history, with one trading halt a few hours ago (a real missing interval).
     const haltFrom = Math.floor((now - 5 * 3_600_000) / MINUTE) * MINUTE;
     const haltTo = haltFrom + 12 * MINUTE;
-    for (let t = start; t < Math.floor(now / MINUTE) * MINUTE; t += MINUTE) {
+    // Up to and including the current minute: if the first live trade lands in the next
+    // minute (stand created at hh:mm:59.99), the current one must not be left empty.
+    for (let t = start; t <= Math.floor(now / MINUTE) * MINUTE; t += MINUTE) {
       if (t >= haltFrom && t < haltTo) continue;
       this.bars.push(this.genBar(t));
     }

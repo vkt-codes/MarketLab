@@ -38,3 +38,32 @@ button[aria-pressed="true"] { background: var(--accent); border-color: var(--acc
 .counters dt { color: var(--muted); }
 .counters dd { margin: 0; font-variant-numeric: tabular-nums; text-align: end; }
 .counters dd.hot { color: var(--warn); font-weight: 600; }
+
+/* Header: title and the settings icon share one row (on phones too). */
+.titlebar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.top { align-items: center; }
+@media (max-width: 700px) { .titlebar { width: 100%; } }
+button.icon { display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 10px; }
+
+/* Settings dialog. */
+dialog { border: 1px solid var(--line); border-radius: 14px; padding: 0; background: var(--panel); color: var(--ink); width: min(360px, calc(100vw - 32px)); }
+dialog::backdrop { background: rgba(0, 0, 0, .45); }
+.dlg { display: grid; gap: 14px; padding: 20px; margin: 0; }
+.dlg label { display: grid; gap: 6px; color: var(--muted); font-size: 14px; }
+.dlg select { width: 100%; }
+.dlg button[type="submit"] { justify-self: end; min-width: 96px; }
+
+/* Buttons under the chart wrap as one group. */
+.btns { display: flex; gap: 8px; flex-wrap: nowrap; }
+
+/* Collapsible fault panel. */
+.stress { display: grid; gap: 12px; }
+.stress summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.stress summary::-webkit-details-marker { display: none; }
+.stress summary::before { content: "▸"; color: var(--muted); transition: transform .15s; }
+.stress[open] summary::before { transform: rotate(90deg); }
+:root[dir="rtl"] .stress summary::before { transform: scaleX(-1); }
+:root[dir="rtl"] .stress[open] summary::before { transform: rotate(90deg); }
+.stress summary h2 { margin: 0; }
+.stress[open] > :not(summary) { margin-top: 10px; }
+@media (prefers-reduced-motion: reduce) { .stress summary::before { transition: none; } }

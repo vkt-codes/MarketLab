@@ -36,7 +36,16 @@ let themeMode: ThemeMode = (() => {
   return 'auto';
 })();
 const effectiveTheme = () => (themeMode === 'auto' ? (dark.matches ? 'dark' : 'light') : themeMode);
-document.documentElement.dataset.theme = themeMode;
+function applyThemeMode() {
+  document.documentElement.dataset.theme = themeMode;
+  // An explicit choice is "only" that scheme, so browsers with a forced dark mode
+  // (Samsung Internet, Chrome's auto-dark) leave the page alone.
+  document.querySelector('meta[name="color-scheme"]')?.setAttribute(
+    'content',
+    themeMode === 'auto' ? 'light dark' : `only ${themeMode}`,
+  );
+}
+applyThemeMode();
 
 const chart = createChart($('chart'), {
   theme: effectiveTheme(),
@@ -46,10 +55,18 @@ const chart = createChart($('chart'), {
   ariaLabel: 'Price chart',
 });
 dark.addEventListener('change', () => chart.setOptions({ theme: effectiveTheme() }));
+// Settings dialog (language, theme).
+const dlg = $<HTMLDialogElement>('settings');
+$('settings-open').addEventListener('click', () => dlg.showModal());
+// Click on the backdrop closes it.
+dlg.addEventListener('click', (e) => {
+  if (e.target === dlg) dlg.close();
+});
+
 const themeSel = $<HTMLSelectElement>('theme');
 themeSel.addEventListener('change', () => {
   themeMode = themeSel.value as ThemeMode;
-  document.documentElement.dataset.theme = themeMode;
+  applyThemeMode();
   try {
     localStorage.setItem('ml-theme', themeMode);
   } catch {

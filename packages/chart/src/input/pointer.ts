@@ -1,12 +1,16 @@
 /**
- * Input layer: turns DOM pointer, wheel and keyboard events into chart commands.
+ * Input layer: turns DOM pointer, touch, wheel and keyboard events into chart commands.
  * Every listener is registered with one AbortSignal, so detaching is a single call.
  *
  * Touch model (chosen to not fight the page):
  * - the element has `touch-action: pan-y`, so a vertical swipe still scrolls the page;
  * - a horizontal swipe pans the chart;
- * - two fingers pinch-zoom around their midpoint;
- * - a long press (350 ms without moving) shows the crosshair; drag to inspect, lift to hide.
+ * - two fingers pinch-zoom the chart, never the page;
+ * - a long press (350 ms without moving) pins the crosshair: it stays after the finger
+ *   lifts; dragging then moves it (and does not scroll the page); a short tap removes it.
+ *
+ * Some browsers (Samsung Internet with forced zoom, iOS Safari) ignore `touch-action`,
+ * so the gestures the chart owns are also claimed with preventDefault on touch events.
  */
 export interface InputHandlers {
   pan(dx: number): void;
@@ -24,6 +28,10 @@ const MOVE_SLOP = 6;
 export function attachInput(el: HTMLElement, h: InputHandlers, signal: AbortSignal): void {
   const pointers = new Map<number, { x: number; y: number }>();
   let mode: 'none' | 'pan' | 'cross' | 'pinch' | 'pending' = 'none';
+  /** Crosshair pinned by a long press (touch only). */
+  let sticky = false;
+  /** The long press fired during the current touch. */
+  let pressedLong = false;
   let start = { x: 0, y: 0 };
   let last = { x: 0, y: 0 };
   let pinchDist = 0;
@@ -31,7 +39,7 @@ export function attachInput(el: HTMLElement, h: InputHandlers, signal: AbortSign
   let timer: ReturnType<typeof setTimeout> | undefined;
   const opts = { signal };
 
-  const local = (e: PointerEvent | WheelEvent | MouseEvent) => {
+  const local = (e: { clientX: number; clientY: number }) => {
     const r = el.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   };
@@ -40,6 +48,10 @@ export function attachInput(el: HTMLElement, h: InputHandlers, signal: AbortSign
     timer = undefined;
   };
   signal.addEventListener('abort', clearTimer);
+  const unpin = () => {
+    sticky = false;
+    h.hover(null);
+  };
 
   const twoFinger = () => {
     const [a, b] = [...pointers.values()];
@@ -52,6 +64,7 @@ export function attachInput(el: HTMLElement, h: InputHandlers, signal: AbortSign
     if (pointers.size === 2) {
       clearTimer();
       mode = 'pinch';
+      sticky = false;
       h.hover(null);
       ({ dist: pinchDist, mid: pinchMid } = twoFinger());
       return;
@@ -59,9 +72,16 @@ export function attachInput(el: HTMLElement, h: InputHandlers, signal: AbortSign
     if (pointers.size > 2) return;
     start = p;
     last = p;
+    pressedLong = false;
     if (e.pointerType === 'mouse') {
       if (e.button !== 0) return;
       mode = 'pan';
+      el.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (sticky) {
+      // Crosshair is pinned: this finger moves it.
+      mode = 'cross';
       el.setPointerCapture(e.pointerId);
       return;
     }
@@ -71,6 +91,8 @@ export function attachInput(el: HTMLElement, h: InputHandlers, signal: AbortSign
       timer = undefined;
       if (mode !== 'pending') return;
       mode = 'cross';
+      pressedLong = true;
+      sticky = true;
       h.hover(last);
     }, LONG_PRESS_MS);
   }, opts);
@@ -105,6 +127,7 @@ export function attachInput(el: HTMLElement, h: InputHandlers, signal: AbortSign
 
   const end = (e: PointerEvent) => {
     const wasPending = mode === 'pending';
+    const wasCross = mode === 'cross';
     pointers.delete(e.pointerId);
     clearTimer();
     if (pointers.size === 1 && mode === 'pinch') {
@@ -114,19 +137,42 @@ export function attachInput(el: HTMLElement, h: InputHandlers, signal: AbortSign
       return;
     }
     if (pointers.size > 0) return;
-    if (e.type === 'pointerup') {
-      const p = local(e);
-      const moved = Math.abs(p.x - start.x) > MOVE_SLOP || Math.abs(p.y - start.y) > MOVE_SLOP;
-      if (!moved && (wasPending || e.pointerType === 'mouse')) h.pick(p.x, p.y, e.altKey || e.shiftKey);
-    }
-    if (mode === 'cross' || e.pointerType !== 'mouse') h.hover(null);
+    const p = local(e);
+    const moved = Math.abs(p.x - start.x) > MOVE_SLOP || Math.abs(p.y - start.y) > MOVE_SLOP;
     mode = 'none';
+    if (e.pointerType === 'mouse') {
+      if (e.type === 'pointerup' && !moved) h.pick(p.x, p.y, e.altKey || e.shiftKey);
+      return;
+    }
+    if (e.type !== 'pointerup') {
+      // Cancelled by the browser (e.g. it took over scrolling).
+      if (!sticky) h.hover(null);
+      return;
+    }
+    if (pressedLong) return; // the long press just pinned the crosshair: keep it
+    if (wasCross && sticky) {
+      // A short tap on a pinned crosshair removes it; a drag leaves it where it was dropped.
+      if (!moved) unpin();
+      return;
+    }
+    if (wasPending && !moved) h.pick(p.x, p.y, false);
+    h.hover(null);
   };
   el.addEventListener('pointerup', end, opts);
   el.addEventListener('pointercancel', end, opts);
   el.addEventListener('pointerleave', (e) => {
     if (e.pointerType === 'mouse' && mode !== 'pan') h.hover(null);
   }, opts);
+
+  // Claim our gestures for browsers that ignore touch-action: pinch (2 fingers) and
+  // any drag while the crosshair is pinned. A single-finger vertical swipe stays the page's.
+  const claim = (e: TouchEvent) => {
+    if (e.cancelable && (e.touches.length >= 2 || sticky || mode === 'pan')) e.preventDefault();
+  };
+  el.addEventListener('touchstart', claim, { signal, passive: false });
+  el.addEventListener('touchmove', claim, { signal, passive: false });
+  // iOS Safari page-zoom gestures.
+  for (const type of ['gesturestart', 'gesturechange']) el.addEventListener(type, (e) => e.preventDefault(), { signal, passive: false });
 
   el.addEventListener('wheel', (e) => {
     const p = local(e);
@@ -148,8 +194,12 @@ export function attachInput(el: HTMLElement, h: InputHandlers, signal: AbortSign
     else if (k === 'ArrowRight') h.pan(-40);
     else if (k === '+' || k === '=') h.keyZoom(1.2);
     else if (k === '-' || k === '_') h.keyZoom(1 / 1.2);
-    else if (k === 'End' || k === 'Escape') h.reset();
-    else return;
+    else if (k === 'End') h.reset();
+    else if (k === 'Escape') {
+      sticky = false;
+      h.hover(null);
+      h.reset();
+    } else return;
     e.preventDefault();
   }, opts);
 }

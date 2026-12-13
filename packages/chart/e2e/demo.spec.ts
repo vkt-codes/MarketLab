@@ -21,6 +21,7 @@ test('demo survives duplicates and a disconnect, and switches to Arabic RTL', as
     if (now === before) break;
     before = now;
   }
+  await page.locator('#stress summary').click(); // the fault panel is collapsed by default
   await page.check('#duplicates');
   await expect.poll(dupes, { timeout: 30_000 }).toBeGreaterThanOrEqual(before + 2);
 
@@ -55,9 +56,55 @@ test('demo survives duplicates and a disconnect, and switches to Arabic RTL', as
   await page.click('#pct');
   await expect(page.locator('#pct')).toHaveAttribute('aria-pressed', 'false');
 
+  await page.click('#settings-open');
+  await expect(page.locator('#settings')).toBeVisible();
+  await expect(page.locator('#settings label', { hasText: 'Language' })).toBeVisible();
   await page.selectOption('#lang', 'ar');
+  await page.click('#settings-close');
+  // The Language label stays English in every language.
+  await page.click('#settings-open');
+  await expect(page.locator('#settings label span[lang="en"]')).toHaveText('Language');
+  await page.click('#settings-close');
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
-  await expect(page.locator('h2').first()).toHaveText('اختبار الأعطال');
+  await expect(page.locator('#stress h2')).toHaveText('اختبار الأعطال');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(errors).toEqual([]);
+});
+
+test('touch: a long press pins the crosshair after lifting; a short tap removes it', async ({ page }) => {
+  test.skip(test.info().project.name !== 'mobile', 'touch only');
+  await page.goto('/');
+  await expect(page.locator('#status')).toHaveAttribute('data-state', 'live', { timeout: 10_000 });
+  const box = (await page.locator('#chart').boundingBox())!;
+  const x = box.x + box.width * 0.5;
+  const y = box.y + box.height * 0.4;
+  // The overlay canvas (second) is empty unless the crosshair is shown.
+  const overlayInk = () =>
+    page.evaluate(() => {
+      const c = document.querySelectorAll<HTMLCanvasElement>('#chart canvas')[1];
+      const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+      let n = 0;
+      for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++;
+      return n;
+    });
+  const touch = (dx: number, holdMs: number) =>
+    page.evaluate(async ([px, py, move, hold]) => {
+      const el = document.querySelector('#chart [role="img"]')!;
+      const ev = (type: string, cx: number) => new PointerEvent(type, { pointerId: 3, pointerType: 'touch', clientX: cx, clientY: py, bubbles: true, isPrimary: true });
+      el.dispatchEvent(ev('pointerdown', px));
+      await new Promise((r) => setTimeout(r, hold));
+      if (move) el.dispatchEvent(ev('pointermove', px + move));
+      el.dispatchEvent(ev('pointerup', px + move));
+    }, [x, y, dx, holdMs] as const);
+
+  expect(await overlayInk()).toBe(0);
+  await touch(0, 450); // long press, then lift
+  await page.waitForTimeout(200);
+  expect(await overlayInk()).toBeGreaterThan(0); // still shown after lifting
+  await touch(60, 50); // drag moves it, does not remove it
+  await page.waitForTimeout(200);
+  expect(await overlayInk()).toBeGreaterThan(0);
+  await touch(0, 50); // short tap removes it
+  await page.waitForTimeout(200);
+  expect(await overlayInk()).toBe(0);
 });
