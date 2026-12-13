@@ -4,7 +4,6 @@
     "lib": ["es2025", "dom", "dom.iterable"],
     "module": "preserve",
     "moduleResolution": "bundler",
-    "jsx": "react-jsx",
     "types": ["node", "vite/client"],
     "strict": true,
     "noEmit": true,
@@ -13,5 +12,5 @@
     "allowImportingTsExtensions": true,
     "skipLibCheck": false
   },
-  "include": ["src", "smoke", "*.config.ts"]
+  "include": ["src", "smoke", "packages", "demo", "*.config.ts"]
 }

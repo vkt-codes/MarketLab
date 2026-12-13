@@ -1,0 +1,15 @@
+{
+  "name": "@marketlab/chart",
+  "version": "0.1.0",
+  "description": "Lean real-time financial chart: framework-agnostic core, Canvas 2D renderer, zero runtime dependencies.",
+  "type": "module",
+  "main": "./dist/marketlab-chart.js",
+  "module": "./dist/marketlab-chart.js",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./dist/marketlab-chart.js",
+    "./core": "./src/core/index.ts"
+  },
+  "files": ["dist", "src"],
+  "license": "MIT"
+}

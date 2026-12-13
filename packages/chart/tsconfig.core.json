@@ -1,0 +1,9 @@
+{
+  // The core must compile with no DOM types at all: proof it runs outside a browser.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["es2025"],
+    "types": []
+  },
+  "include": ["src/core"]
+}

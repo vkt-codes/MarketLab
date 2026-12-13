@@ -40,7 +40,7 @@ const noRawReply = {
 };
 
 export default defineConfig(
-  globalIgnores(['**/dist/', 'test-results/', 'playwright-report/']),
+  globalIgnores(['**/dist/', 'test-results/', 'playwright-report/', 'Test/', 'tmp/']),
   js.configs.recommended,
   {
     files: ['**/*.{ts,tsx}'],
@@ -79,6 +79,37 @@ export default defineConfig(
         {
           selector: `CallExpression[callee.name='require'][arguments.0.value=${fastifyPattern}]`,
           message,
+        },
+      ],
+    },
+  },
+  {
+    // The library ships with zero runtime dependencies: only relative imports.
+    files: ['packages/chart/src/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        { patterns: [{ regex: '^(?!\\.{1,2}/)', message: 'The chart library has zero runtime dependencies.' }] },
+      ],
+    },
+  },
+  {
+    // The core is platform-independent: no browser globals, no renderer or input code.
+    files: ['packages/chart/src/core/**/*.ts'],
+    rules: {
+      'no-restricted-globals': [
+        'error',
+        ...['window', 'document', 'navigator', 'requestAnimationFrame', 'cancelAnimationFrame', 'ResizeObserver', 'HTMLElement', 'HTMLCanvasElement', 'CanvasRenderingContext2D', 'localStorage', 'performance', 'setTimeout', 'setInterval'].map(
+          (name) => ({ name, message: 'The chart core must not touch the platform (see docs/architecture).' }),
+        ),
+      ],
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            { regex: '^(?!\\.{1,2}/)', message: 'The chart library has zero runtime dependencies.' },
+            { regex: '^\\.\\./(render|input)', message: 'The core must not depend on rendering or input.' },
+          ],
         },
       ],
     },
