@@ -72,7 +72,9 @@
       <span class="status" id="status" data-state="connecting" role="status" aria-live="polite"></span>
       <!-- One group: if a button does not fit, both move to the next line together. -->
       <div class="btns">
-        <button type="button" id="pct" data-i18n="percent">% from a bar</button>
+        <!-- aria-disabled, not disabled: the button stays reachable by Tab and explains itself. -->
+        <button type="button" id="pct" aria-describedby="pct-hint">% from a bar</button>
+        <span class="sr-only" id="pct-hint"></span>
         <button type="button" id="now" data-i18n="live_edge">Go to now</button>
       </div>
     </div>

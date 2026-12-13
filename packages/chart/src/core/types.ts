@@ -90,6 +90,8 @@ export function alignTime(t: number, interval: number): number {
 
 export function isValidBar(b: Bar): boolean {
   return (
+    typeof b === 'object' &&
+    b !== null &&
     Number.isFinite(b.t) &&
     Number.isFinite(b.o) &&
     Number.isFinite(b.h) &&

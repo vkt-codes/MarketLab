@@ -70,7 +70,7 @@ Times are UTC epoch milliseconds. Prices and sizes are numbers; the library only
 | `mergeBars(bars, { lastSeq? })` | Add or correct bars: backfill after a reconnect, older history, corrections. Idempotent. A changed closed bar is highlighted as corrected. |
 | `pushTrades(trades)` | Live trades `{ seq, t, p, q }`. Returns one verdict per trade: `'applied' \| 'late' \| 'duplicate' \| 'invalid' \| 'stale'`. The resulting bars do not depend on arrival order. |
 | `pushBars(updates)` | Live whole-bar updates (kline feeds) `{ t, o, h, l, c, v, seq? }`. Each replaces the bar at its time. With `seq`, an older version never rolls a bar back. Same verdicts. |
-| `heartbeat()` | The feed is alive without data, so the chart does not show it as stale. |
+| `heartbeat(serverTime?)` | The feed is alive without data, so the chart does not show it as stale. Pass the server's clock (epoch ms) to correct a device clock that runs behind; otherwise trades more than 2 minutes ahead of the device clock are rejected as `invalid`. |
 
 **View**
 

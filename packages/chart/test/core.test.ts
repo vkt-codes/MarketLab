@@ -669,3 +669,86 @@ describe('Review round 2 fixes', () => {
     expect(m.frame(T0).percent).toBe(false);
   });
 });
+
+describe('Review round 2, smaller items', () => {
+  const mk = (from: number, n: number) => Array.from({ length: n }, (_, i) => ({ t: from + i * MINUTE, o: 100, h: 101, l: 99, c: 100.5, v: 1 }));
+  const model = () => {
+    const m = new ChartModel({ staleAfter: 5000 });
+    m.setLayout({ width: 800, height: 400, axisRight: 60, axisBottom: 28 });
+    return m;
+  };
+
+  it('null and non-object input gives a verdict, never a throw', () => {
+    const s = new Series({ interval: MINUTE });
+    s.setHistory(history(3), 0);
+    expect(s.applyTrade(null as unknown as Trade)).toBe('invalid');
+    expect(s.applyTrade(42 as unknown as Trade)).toBe('invalid');
+    expect(s.applyBar(null as unknown as Bar)).toBe('invalid');
+    expect(s.setHistory([null, bar(0), undefined, 'x'] as unknown as Bar[], 0)).toBe(1);
+    expect(s.mergeBars([null, bar(1)] as unknown as Bar[])).toBe(1);
+    expect(s.stats.invalid).toBe(3);
+  });
+
+  it('a device clock running behind is corrected by the server time from heartbeat', () => {
+    const m = model();
+    const serverNow = T0 + 10 * MINUTE;
+    const deviceNow = serverNow - 5 * MINUTE; // device clock 5 minutes slow
+    m.setHistory(mk(T0, 10), 0, deviceNow);
+    expect(m.applyTrade({ seq: 1, t: serverNow, p: 100, q: 1 }, deviceNow)).toBe('invalid');
+    m.heartbeat(deviceNow, serverNow);
+    expect(m.applyTrade({ seq: 2, t: serverNow, p: 100, q: 1 }, deviceNow)).toBe('applied');
+    // Still rejects what is in the future for the server too.
+    expect(m.applyTrade({ seq: 3, t: serverNow + 10 * MINUTE, p: 100, q: 1 }, deviceNow)).toBe('invalid');
+  });
+
+  it('an absurd server time is ignored', () => {
+    const m = model();
+    const now = T0 + 10 * MINUTE;
+    m.setHistory(mk(T0, 10), 0, now);
+    m.heartbeat(now, now + 400 * 24 * 3_600_000);
+    m.heartbeat(now, Number.NaN);
+    expect(m.applyTrade({ seq: 1, t: now + 60 * MINUTE, p: 100, q: 1 }, now)).toBe('invalid');
+  });
+
+  it('lostUpdates counts every missing seq; seqGaps is cached but returns fresh copies', () => {
+    const m = model();
+    m.setHistory(mk(T0, 10), 10, T0);
+    const now = T0 + 9 * MINUTE;
+    for (const seq of [11, 15, 16, 20]) m.applyTrade({ seq, t: now, p: 100, q: 1 }, now);
+    expect(m.frame(now).lostUpdates).toBe(3 + 3); // 12-14, 17-19
+    const a = m.series.seqGaps();
+    expect(a).toEqual([{ from: 12, to: 14 }, { from: 17, to: 19 }]);
+    a[0].from = 999;
+    expect(m.series.seqGaps()[0].from).toBe(12);
+    const rev = m.series.seqGapsRevision;
+    m.applyTrade({ seq: 21, t: now, p: 100, q: 1 }, now); // contiguous: nothing new is missing
+    expect(m.series.seqGapsRevision).toBe(rev);
+    m.applyTrade({ seq: 13, t: now, p: 100, q: 1 }, now); // a late one fills a hole
+    expect(m.series.seqGapsRevision).not.toBe(rev);
+    expect(m.series.seqGaps()).toEqual([{ from: 12, to: 12 }, { from: 14, to: 14 }, { from: 17, to: 19 }]);
+    expect(m.frame(now).lostUpdates).toBe(5);
+  });
+
+  it('corrected 1m bars highlight the 15m bar that contains them, and fade', () => {
+    const m = model();
+    m.setHistory(mk(T0, 120), 0, T0);
+    m.setTimeframe('15m');
+    const at = T0 + 200 * MINUTE;
+    m.mergeBars([{ ...mk(T0 + 17 * MINUTE, 1)[0], c: 90, l: 89 }, { ...mk(T0 + 18 * MINUTE, 1)[0], c: 91, l: 89 }], undefined, at);
+    const levels = m.frame(at).candles.map((c) => c.revised);
+    expect(levels.filter((l) => l > 0)).toEqual([1]); // one 15m bar (15..29), at full strength
+    expect(m.frame(at + 2000).candles.find((c) => c.revised > 0)?.revised).toBeCloseTo(0.5, 5);
+    expect(m.frame(at + 5000).candles.every((c) => c.revised === 0)).toBe(true);
+  });
+
+  it('frame cost does not grow with the number of corrected bars', () => {
+    const m = model();
+    m.setHistory(mk(T0, 3000), 0, T0);
+    const corrected = mk(T0, 3000).map((b) => ({ ...b, c: 99, l: 98 }));
+    m.mergeBars(corrected, undefined, T0);
+    const t0 = performance.now();
+    for (let i = 0; i < 50; i++) m.frame(T0 + 100);
+    const per = (performance.now() - t0) / 50;
+    expect(per).toBeLessThan(5); // was corrections x visible bars (3000 x ~300) per frame
+  });
+});

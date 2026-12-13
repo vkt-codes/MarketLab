@@ -128,6 +128,20 @@ export class CanvasRenderer {
     return Math.ceil(this.bctx.measureText(this.num(sample, decimals)).width) + 20;
   }
 
+  /**
+   * Width the price axis needs for what this frame actually shows: every tick label
+   * (with the "%" suffix in percent mode, and prices from older history on screen) and the
+   * last-price tag.
+   */
+  axisWidthFor(f: Frame): number {
+    this.bctx.font = FONT;
+    const sfx = f.percent ? '%' : '';
+    let w = 0;
+    for (const p of f.priceTicks) w = Math.max(w, this.bctx.measureText(this.num(p.value, f.priceDecimals) + sfx).width);
+    if (f.last) w = Math.max(w, this.bctx.measureText(this.num(f.last.price, f.priceDecimals)).width);
+    return Math.ceil(w) + 20;
+  }
+
   resize(width: number, height: number, dpr: number): void {
     this.w = Math.max(0, Math.floor(width));
     this.h = Math.max(0, Math.floor(height));

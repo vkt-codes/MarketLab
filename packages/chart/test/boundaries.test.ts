@@ -72,9 +72,17 @@ describe('Library boundaries', () => {
     for (const e of ['math->types', 'data->math', 'state->data', 'render->state']) expect(edges).toContain(e);
   });
 
-    it('core does not import rendering or input', () => {
-    for (const f of files(join(root, 'src', 'core'))) {
-      expect(readFileSync(f, 'utf8'), f).not.toMatch(/from\s+'\.\.\/(render|input)/);
+  it('core does not import rendering or input (resolved paths, any depth)', () => {
+    const src = join(root, 'src');
+    const banned = [join(src, 'render'), join(src, 'input'), join(src, 'index.ts')];
+    let checked = 0;
+    for (const f of files(join(src, 'core'))) {
+      for (const m of readFileSync(f, 'utf8').matchAll(/(?:from|import)\s*\(?\s*'([^']+)'/g)) {
+        const target = resolve(dirname(f), m[1]);
+        for (const b of banned) expect(target.startsWith(b), `${f} -> ${m[1]}`).toBe(false);
+        checked++;
+      }
     }
+    expect(checked).toBeGreaterThan(10); // not vacuous: core files do import each other
   });
 });

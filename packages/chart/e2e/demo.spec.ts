@@ -31,6 +31,13 @@ test('demo survives duplicates and a disconnect, and switches to Arabic RTL', as
   // The fault toggle survives the reconnect (re-sent on the new connection).
   await expect(page.locator('#duplicates')).toBeChecked();
 
+  // Before any bar was pointed at, the % button is announced as unavailable (with the reason)
+  // but stays reachable by keyboard.
+  await expect(page.locator('#pct')).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.locator('#pct-hint')).not.toBeEmpty();
+  await page.locator('#pct').focus();
+  await expect(page.locator('#pct')).toBeFocused();
+
   // Feature C: Alt+click a bar switches the axis to percent from that bar; the button turns it off.
   // Desktop: Alt+click a bar. Phone: long-press (crosshair), then the button.
   const box = (await page.locator('#chart').boundingBox())!;
@@ -52,6 +59,9 @@ test('demo survives duplicates and a disconnect, and switches to Arabic RTL', as
     await page.keyboard.up('Alt');
   }
   await expect(page.locator('#pct')).toHaveAttribute('aria-pressed', 'true');
+  // The label names the anchor bar, so the user sees which bar the percentages start from.
+  await expect(page.locator('#pct')).toHaveText(/·\s*\d{2}:\d{2}/);
+  await expect(page.locator('#pct-hint')).toBeEmpty();
   await page.click('#pct');
   await expect(page.locator('#pct')).toHaveAttribute('aria-pressed', 'false');
 

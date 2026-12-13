@@ -4,12 +4,15 @@ import { Value } from 'typebox/value';
 import { FeedClient, type FeedStatus } from './feed.ts';
 import { DICTS, DIR, type Dict, type Lang } from './i18n.ts';
 
+/** True only in the e2e build (demo/vite.config.ts); the production bundle drops the test hook. */
+declare const __E2E__: boolean;
+
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 let lang: Lang = (() => {
   try {
     const saved = localStorage.getItem('ml-lang');
-    if (saved && saved in DICTS) return saved as Lang;
+    if (saved && Object.hasOwn(DICTS, saved)) return saved as Lang;
   } catch {
     // Storage may be unavailable (privacy mode); fall back to English.
   }
@@ -153,7 +156,10 @@ function reasonText(r: string | null): string {
   if (r.includes('unreachable')) return d.reasonUnreachable;
   return d.reasonUnknown;
 }
+/** The visitor chose a source or symbol: a late /api/sources answer must not override it. */
+let userPicked = false;
 const switchSymbol = () => {
+  userPicked = true;
   hoverT = null; // the last hovered bar belongs to the previous symbol
   renderPct();
   void feed.setSymbol(source, symbolSel.value);
@@ -164,22 +170,28 @@ sourceSel.addEventListener('change', () => {
   switchSymbol();
 });
 symbolSel.addEventListener('change', switchSymbol);
-async function loadSources() {
+async function loadSources(attempt = 0) {
   try {
     const res = await fetch('/api/sources');
     const body: unknown = res.ok ? await res.json() : null;
     if (!Value.Check(SourcesResponseSchema, body)) throw new Error('bad /api/sources');
     sources = body;
-    // Prefer real data when the server has it.
+    const before = source;
+    // Prefer real data when the server has it, unless the visitor already chose.
     const live = sources.find((s) => s.id === 'live' && s.available);
-    if (live && live.symbols.length) source = 'live';
+    if (!userPicked && live && live.symbols.length) source = 'live';
     renderSources();
-    await feed.setSymbol(source, symbolSel.value);
+    // First answer: start the feed. A later answer (after retries) switches only if needed.
+    if (attempt === 0 || source !== before) await feed.setSymbol(source, symbolSel.value);
   } catch {
-    // Server not ready or a bad answer: run the simulation, the feed keeps retrying.
-    sources = [];
-    renderSources();
-    await feed.setSymbol('sim', symbolSel.value || 'NOVA');
+    if (attempt === 0) {
+      // Server not ready or a bad answer: run the simulation meanwhile (the feed retries itself).
+      sources = [];
+      renderSources();
+      await feed.setSymbol('sim', symbolSel.value || 'NOVA');
+    }
+    // Ask again later: live data may become available once the server is up.
+    setTimeout(() => void loadSources(attempt + 1), Math.min(30_000, 2000 * 2 ** attempt));
   }
 }
 
@@ -250,14 +262,25 @@ $('pct').addEventListener('click', () => {
   if (anchor !== null) chart.setPercentAnchor(null);
   else if (hoverT !== null) chart.setPercentAnchor(hoverT);
 });
+/** Which bar the button means: its time is part of the label, so a bar crossed on the way to the button is visible. */
+function barLabel(t: number): string {
+  const daily = chart.getTimeframe() === '1d';
+  return new Intl.DateTimeFormat(lang, daily
+    ? { day: 'numeric', month: 'short', timeZone: 'UTC' }
+    : { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(t);
+}
 function renderPct() {
   const b = $<HTMLButtonElement>('pct');
-  // A toggle: fixed label, state in aria-pressed (and its pressed style).
-  b.textContent = d.percent;
+  const t = anchor ?? hoverT;
+  // A toggle: state in aria-pressed (and its pressed style); the label names the bar.
+  b.textContent = t === null ? d.percent : `${d.percent} · ${barLabel(t)}`;
   b.setAttribute('aria-pressed', String(anchor !== null));
-  // Nothing to anchor to until a bar was pointed at (hover or long-press).
-  b.disabled = anchor === null && hoverT === null;
-  b.title = b.disabled ? d.percentNeedsBar : '';
+  // Nothing to anchor to until a bar was pointed at (hover or long-press). aria-disabled keeps
+  // it in the Tab order, and the hint is read out instead of a hover-only title.
+  const off = anchor === null && hoverT === null;
+  b.setAttribute('aria-disabled', String(off));
+  $('pct-hint').textContent = off ? d.percentNeedsBar : '';
+  b.title = off ? d.percentNeedsBar : '';
 }
 $('now').addEventListener('click', () => chart.scrollToRealtime());
 
@@ -306,9 +329,9 @@ function renderCounters() {
 }
 setInterval(renderCounters, 500);
 
-// Test hook, only with ?e2e in the URL: read-only summaries (no raw series), for the
-// checklist tests in packages/chart/e2e.
-if (new URLSearchParams(location.search).has('e2e')) {
+// Test hook, only in the e2e build and with ?e2e in the URL: read-only summaries (no raw
+// series), for the checklist tests in packages/chart/e2e.
+if (__E2E__ && new URLSearchParams(location.search).has('e2e')) {
   (window as unknown as Record<string, unknown>).__ml = {
     describe: () => chart.describe(),
     stats: () => chart.stats(),

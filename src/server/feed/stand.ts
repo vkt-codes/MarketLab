@@ -1,6 +1,7 @@
 // Demo stand: two data sources (Twelve Data live, synthetic simulation) behind one
 // contract. History over HTTP, trades over WebSocket, and a fault panel that sits
 // between the stand and the browser, so faults work on both sources.
+import { randomUUID } from 'node:crypto';
 import swagger from '@fastify/swagger';
 import { Value } from 'typebox/value';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
@@ -78,6 +79,8 @@ export function parseSymbols(raw: string | undefined): string[] {
 
 export async function buildStand(opts: StandOptions = {}) {
   const now = opts.now ?? Date.now;
+  /** Identifies this server start; clients compare it to notice a restart (seq numbers reset). */
+  const boot = randomUUID();
   const rnd = opts.random ?? Math.random;
   const sim = new SimSource({ tickMs: opts.tickMs, now });
   const live = new TwelveDataSource({
@@ -310,7 +313,7 @@ export async function buildStand(opts: StandOptions = {}) {
       c.source = msg.source;
       c.symbol = msg.symbol;
       c.held = [];
-      raw(c, { type: 'subscribed', source: msg.source, symbol: msg.symbol, seq: src.seq(msg.symbol) });
+      raw(c, { type: 'subscribed', source: msg.source, symbol: msg.symbol, seq: src.seq(msg.symbol), boot, t: now() });
     });
   });
 

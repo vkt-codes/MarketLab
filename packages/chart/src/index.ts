@@ -60,8 +60,12 @@ export interface Chart {
   pushTrades(trades: readonly Trade[]): TradeVerdict[];
   /** Apply live whole-bar updates (kline feeds): each replaces the bar at its time. */
   pushBars(updates: readonly BarUpdate[]): TradeVerdict[];
-  /** Mark the feed alive without data (e.g. a server heartbeat). */
-  heartbeat(): void;
+  /**
+   * Mark the feed alive without data (e.g. a server heartbeat). Pass the server's clock
+   * (epoch ms) to correct a device clock that runs behind: otherwise live trades more than
+   * 2 minutes ahead of the device clock are rejected as invalid.
+   */
+  heartbeat(serverTime?: number): void;
   setTimeframe(tf: Timeframe): void;
   getTimeframe(): Timeframe;
   /** Candles, line or area of closes; volume pane on or off. */
@@ -132,6 +136,7 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
   let raf = 0;
   let baseDirty = true;
   let destroyed = false;
+  let lastSeqGapRev = -1;
   let lastSeqGapKey = '';
   let olderAsked = -1;
 
@@ -149,15 +154,29 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
     axisRight = neededAxis();
     model.setLayout({ width, height, axisRight, axisBottom: 28 });
   };
-  /** Re-layout only when live prices need a wider axis (e.g. 9,999.99 -> 10,000.00). */
+  /**
+   * Re-layout only when live prices need a wider axis (e.g. 9,999.99 -> 10,000.00).
+   * Grow only: the axis may already be wider for labels on screen (see draw), and shrinking
+   * on every trade would make the plot jump.
+   */
   const relayoutIfNeeded = () => {
-    if (neededAxis() !== axisRight) layout();
+    if (neededAxis() > axisRight) layout();
   };
 
   const draw = () => {
     raf = 0;
     if (destroyed || width <= 0 || height <= 0) return;
-    const f: Frame = model.frame(Date.now());
+    let f: Frame = model.frame(Date.now());
+    // The estimate above uses the last bar only. Labels actually on screen (older, pricier
+    // history; the "%" suffix) may need more: widen before drawing. Only ever grows until
+    // the next layout, so this cannot oscillate.
+    const need = renderer.axisWidthFor(f);
+    if (need > axisRight && need < width / 2) {
+      axisRight = need;
+      model.setLayout({ width, height, axisRight, axisBottom: 28 });
+      f = model.frame(Date.now());
+      baseDirty = true;
+    }
     if (baseDirty) {
       renderer.drawBase(f);
       baseDirty = model.animating(Date.now());
@@ -273,6 +292,10 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
   }, 1000);
 
   const checkSeqGaps = () => {
+    // Cheap check first: the set of missing seqs changes rarely, trades arrive often.
+    const rev = model.series.seqGapsRevision;
+    if (rev === lastSeqGapRev) return;
+    lastSeqGapRev = rev;
     const gaps = model.series.seqGaps();
     const key = gaps.map((g) => `${g.from}-${g.to}`).join(',');
     if (key !== lastSeqGapKey) {
@@ -292,6 +315,7 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
       // The feed clock starts now: no live event within staleAfter means "No updates".
       const n = model.setHistory(bars, o?.lastSeq, Date.now());
       olderAsked = -1;
+      lastSeqGapRev = -1;
       lastSeqGapKey = '';
       if (hadAnchor) emit('anchor', null); // new data, no anchor: tell the app
       layout();
@@ -324,9 +348,9 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
       schedule();
       return out;
     },
-    heartbeat() {
+    heartbeat(serverTime) {
       alive();
-      model.heartbeat(Date.now());
+      model.heartbeat(Date.now(), serverTime);
       schedule();
     },
     setTimeframe(tf) {

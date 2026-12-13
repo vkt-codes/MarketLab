@@ -86,7 +86,13 @@ export const CorrectionMsgSchema = Type.Object(
   { additionalProperties: false },
 );
 export const SubscribedMsgSchema = Type.Object(
-  { type: Type.Literal('subscribed'), source: SourceSchema, symbol: SymbolSchema, seq: Seq() },
+  {
+    type: Type.Literal('subscribed'), source: SourceSchema, symbol: SymbolSchema, seq: Seq(),
+    /** Changes on every server start: a client that sees a new value reloads history. */
+    boot: Type.String({ minLength: 1, maxLength: 64 }),
+    /** Server clock (epoch ms), so a client with a wrong clock does not reject live data. */
+    t: Millis(),
+  },
   { additionalProperties: false },
 );
 export const WsErrorMsgSchema = Type.Object(

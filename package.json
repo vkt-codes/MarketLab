@@ -7,12 +7,14 @@
     "node": ">=26.15.0 <27"
   },
   "scripts": {
-    "check": "npm run typecheck && npm run lint && npm test && npm run build:demo && npm run check:e2e",
+    "check": "npm run typecheck && npm run lint && npm test && npm run build:demo && npm run check:prod-hook && npm run build:demo:e2e && npm run check:e2e",
     "typecheck": "tsc -p tsconfig.json && tsc -p packages/chart/tsconfig.core.json",
     "lint": "eslint .",
     "test": "node -e \"for (const d of ['.vite-vitest', '.vitest-cache', '.vite']) require('node:fs').rmSync('node_modules/' + d, { recursive: true, force: true })\" && vitest run",
     "build:lib": "vite build packages/chart && tsc -p packages/chart/tsconfig.build.json && node packages/chart/scripts/check-consumer.mjs",
     "build:demo": "npm run build:lib && vite build demo",
+    "build:demo:e2e": "vite build demo --mode e2e",
+    "check:prod-hook": "node -e \"const fs=require('node:fs');const d='demo/dist/assets/';const bad=fs.readdirSync(d).filter(f=>fs.readFileSync(d+f,'utf8').includes('__ml'));if(bad.length){console.error('test hook in production build:',bad);process.exit(1)}\"",
     "stand": "node --env-file-if-exists=.env src/server/feed/main.ts",
     "dev": "npm run build:lib && vite demo",
     "check:e2e": "playwright test",

@@ -59,6 +59,9 @@ export class Series {
   private barSeq = new Map<number, number>();
   private seen = new Set<number>();
   private missing = new Set<number>();
+  /** Changes whenever `missing` changes: seqGaps() sorts only then, not on every trade. */
+  private missingRev = 0;
+  private gapsCache: { rev: number; gaps: SeqGap[] } | null = null;
   private historySeq = -1;
   /** Bars before this time are unknown (before history start or trimmed): trades there are stale. */
   private floorT = -Infinity;
@@ -128,6 +131,7 @@ export class Series {
 
   /** Sequence ranges known to be missing (lost live messages). */
   seqGaps(): SeqGap[] {
+    if (this.gapsCache?.rev === this.missingRev) return this.gapsCache.gaps.map((g) => ({ ...g }));
     const sorted = [...this.missing].sort((a, b) => a - b);
     const out: SeqGap[] = [];
     for (const s of sorted) {
@@ -135,7 +139,18 @@ export class Series {
       if (tail && tail.to === s - 1) tail.to = s;
       else out.push({ from: s, to: s });
     }
+    this.gapsCache = { rev: this.missingRev, gaps: out.map((g) => ({ ...g })) };
     return out;
+  }
+
+  /** Number of sequence numbers known to be missing (lost live messages). O(1). */
+  get missingCount(): number {
+    return this.missing.size;
+  }
+
+  /** Changes whenever the set of missing sequence numbers changes. */
+  get seqGapsRevision(): number {
+    return this.missingRev;
   }
 
   /** Last sequence number known to be fully covered (history or contiguous live). */
@@ -160,6 +175,7 @@ export class Series {
     this.barSeq.clear();
     this.seen.clear();
     this.missing.clear();
+    this.missingRev++;
     this.revisedAt.clear();
     this.historySeq = lastSeq;
     this.maxSeq = lastSeq;
@@ -213,6 +229,7 @@ export class Series {
     if (lastSeq !== undefined && lastSeq > this.historySeq) {
       this.historySeq = lastSeq;
       for (const m of this.missing) if (m <= lastSeq) this.missing.delete(m);
+      this.missingRev++;
       this.maxSeq = Math.max(this.maxSeq, lastSeq);
     }
     if (changed) {
@@ -287,6 +304,11 @@ export class Series {
 
   /** Apply one live trade. Never throws; the verdict says what happened. */
   applyTrade(tr: Trade): TradeVerdict {
+    // Untyped callers (plain JS, parsed JSON) can pass null or a non-object: a verdict, not a throw.
+    if (typeof tr !== 'object' || tr === null) {
+      this.stats.invalid++;
+      return 'invalid';
+    }
     if (!Number.isSafeInteger(tr.seq) || !Number.isFinite(tr.t) || !Number.isFinite(tr.p) || !(tr.p > 0) || !(tr.q >= 0)) {
       this.stats.invalid++;
       return 'invalid';
@@ -350,20 +372,27 @@ export class Series {
 
   private rememberSeq(seq: number): void {
     this.seen.add(seq);
-    this.missing.delete(seq);
+    if (this.missing.delete(seq)) this.missingRev++;
     if (seq > this.maxSeq) {
       // Seqs older than the window can no longer be tracked: drop them now, not later,
       // so a run of jumps cannot grow the set to millions of entries.
       const floorNow = seq - this.seqWindow;
-      if (this.missing.size > this.seqWindow) for (const m of this.missing) if (m < floorNow) this.missing.delete(m);
+      if (this.missing.size > this.seqWindow) {
+        for (const m of this.missing) if (m < floorNow) this.missing.delete(m);
+        this.missingRev++;
+      }
       const start = Math.max(this.maxSeq + 1, seq - this.seqWindow);
-      if (this.maxSeq >= 0 || this.historySeq >= 0) for (let s = start; s < seq; s++) if (!this.seen.has(s)) this.missing.add(s);
+      if ((this.maxSeq >= 0 || this.historySeq >= 0) && start < seq) {
+        for (let s = start; s < seq; s++) if (!this.seen.has(s)) this.missing.add(s);
+        this.missingRev++;
+      }
       this.maxSeq = seq;
     }
     if (this.seen.size > this.seqWindow * 1.5) {
       const floor = this.maxSeq - this.seqWindow;
       for (const s of this.seen) if (s < floor) this.seen.delete(s);
       for (const s of this.missing) if (s < floor) this.missing.delete(s);
+      this.missingRev++;
       // Anything below the window counts as covered: re-delivery is treated as duplicate.
       this.historySeq = Math.max(this.historySeq, floor);
     }

@@ -8,6 +8,8 @@ import { alignTime, TIMEFRAMES, type Bar, type BarUpdate, type Gap, type Timefra
 
 /** How far ahead of `now` a timestamp may be (clock skew) before it is rejected. */
 export const FUTURE_TOLERANCE = 2 * 60_000;
+/** The largest device-clock error a server time may correct (a day). Beyond it the server time is ignored. */
+export const MAX_CLOCK_SKEW = 24 * 3_600_000;
 
 export interface ModelOptions {
   /** Base interval of history and live bars (ms). Default 1 minute. */
@@ -111,6 +113,8 @@ export class ChartModel {
   private layoutBox: Layout = { width: 0, height: 0, axisRight: 64, axisBottom: 28 };
   private pointer: { x: number; y: number } | null = null;
   private lastEventAt: number | null = null;
+  /** Server clock minus device clock, learned from heartbeat(serverTime). */
+  private clockSkew = 0;
   private anchorT: number | null = null;
   private readonly staleAfter: number;
   private readonly revisedFor: number;
@@ -176,7 +180,7 @@ export class ChartModel {
 
   applyTrade(tr: Trade, now: number): TradeVerdict {
     // A trade from the future (clock skew, bad data) would become the newest bar forever.
-    if (tr.t > now + FUTURE_TOLERANCE) {
+    if (tr.t > now + this.clockSkew + FUTURE_TOLERANCE) {
       this.series.stats.invalid++;
       return 'invalid';
     }
@@ -189,7 +193,7 @@ export class ChartModel {
   }
 
   applyBar(u: BarUpdate, now: number): TradeVerdict {
-    if (u.t > now + FUTURE_TOLERANCE) {
+    if (u.t > now + this.clockSkew + FUTURE_TOLERANCE) {
       this.series.stats.invalid++;
       return 'invalid';
     }
@@ -200,8 +204,13 @@ export class ChartModel {
   }
 
   /** Mark the feed as alive without data (heartbeat). */
-  heartbeat(now: number): void {
+  heartbeat(now: number, serverTime?: number): void {
     this.lastEventAt = now;
+    // A device clock that runs behind would turn every live trade into "from the future".
+    // The server's clock corrects it; an absurd value (bad data) is ignored.
+    if (serverTime !== undefined && Number.isFinite(serverTime) && Math.abs(serverTime - now) <= MAX_CLOCK_SKEW) {
+      this.clockSkew = serverTime - now;
+    }
   }
 
   /** Keep the view stable when bars appear at the end (or follow the live edge). */
@@ -318,7 +327,7 @@ export class ChartModel {
       width, height, plot, volumeTop: plot.h, spacing: this.time.spacing,
       candles: [], gaps: [], priceTicks: [], priceDecimals: 2, timeTicks: [], last: null,
       staleMs, stale: staleMs !== null && staleMs > this.staleAfter,
-      lostUpdates: this.series.seqGaps().reduce((n, g) => n + g.to - g.from + 1, 0),
+      lostUpdates: this.series.missingCount,
       percent: false, anchor: null, crosshair: null, empty: !r,
     };
     if (!r) return base;
@@ -338,9 +347,10 @@ export class ChartModel {
     const volH = this.showVolume && maxV > 0 ? plot.h * 0.2 : 0;
     base.volumeTop = plot.h - volH;
     this.price.height = plot.h - volH - 8;
+    const revised = this.revisedLevels(now);
     for (let i = r.from; i <= r.to; i++) {
       const b = bars[i];
-      const rev = this.revisedLevel(b.t, now);
+      const rev = revised?.get(b.t) ?? 0;
       base.candles.push({
         x: this.time.x(i, last),
         o: this.price.y(b.o), h: this.price.y(b.h), l: this.price.y(b.l), c: this.price.y(b.c),
@@ -446,25 +456,29 @@ export class ChartModel {
     return { points: [], source: 'none', hi: bar.h, lo: bar.l };
   }
 
-  /** 1 right after a correction, fading to 0 over `revisedFor`. */
-  private revisedLevel(t: number, now: number): number {
-    if (this.revised.size === 0 || this.revisedFor <= 0) return 0;
-    const end = t + this.view.interval;
-    let level = 0;
+  /**
+   * Highlight level per bar start at the current timeframe: 1 right after a correction,
+   * fading to 0 over `revisedFor`. One pass over the corrections, then O(1) per bar,
+   * so a large backfill of corrected bars does not cost (corrections x visible bars).
+   */
+  private revisedLevels(now: number): Map<number, number> | null {
+    if (this.revised.size === 0 || this.revisedFor <= 0) return null;
+    const out = new Map<number, number>();
     for (const [bt, at] of this.revised) {
       const age = now - at;
       if (age > this.revisedFor) {
         this.revised.delete(bt);
         continue;
       }
-      if (bt >= t && bt < end) level = Math.max(level, 1 - age / this.revisedFor);
+      const t = alignTime(bt, this.view.interval);
+      out.set(t, Math.max(out.get(t) ?? 0, 1 - age / this.revisedFor));
     }
-    return level;
+    return out;
   }
 
   /** True while some highlight is fading (the renderer keeps animating). */
   animating(now: number): boolean {
-    // Prune here too: frame() may return early (no bars) and never reach revisedLevel().
+    // Prune here too: frame() may return early (no bars) and never reach revisedLevels().
     for (const [bt, at] of this.revised) if (now - at > this.revisedFor) this.revised.delete(bt);
     return this.revised.size > 0;
   }

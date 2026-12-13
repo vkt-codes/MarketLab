@@ -380,7 +380,17 @@ New real bugs:
 - **A failed symbol stayed without history** when the next one loaded.
 - **Docs.** Per-IP limits were bypassable with a forged header (Nginx now takes the rightmost `X-Forwarded-For` entry, and the limit is generous in case viewers share an address). Touch tests were overstated as "real", and some numbers were stale.
 
-All are fixed with tests. A few smaller items are listed as known limitations in the README.
+All are fixed with tests.
+
+The smaller round-2 items were fixed afterwards. Library and stand changes have tests; the demo client's reload and retry paths below are not covered by a test of their own:
+- **Restart detection.** The stand sends a boot id (new on every start) and its clock when a client subscribes. The demo reloads history when the boot id changes, so a restart is caught even when the new sequence has already passed the old one (a tab asleep for hours). Tested on the stand side (boot id stable per start, new on restart).
+- **A tab asleep for more than a day.** A backfill page that comes back full does not reach the present; the demo now reloads instead of merging, which would have left a hole.
+- **A device clock that runs behind.** Live trades looked "from the future" and were rejected. `heartbeat(serverTime)` corrects for the device clock; an absurd server time is ignored.
+- **Plain-JS callers.** `null` or a non-object trade or bar gets the verdict `invalid` instead of a thrown error.
+- **The price axis** was sized from the last bar only, so labels of older, pricier history or with the "%" suffix could be clipped. It now also grows to fit the labels actually on screen; it only grows until the next layout, so it cannot oscillate.
+- **Cost per frame and per trade.** The highlight of corrected bars was computed as corrections times visible bars; now one pass. The lost-update count no longer sorts on every frame, and the `seqGap` check sorts only when the missing set changed.
+- **Demo.** The test hook (`?e2e`) is no longer in the production build: the e2e tests run against a separate `--mode e2e` build, and `npm run check` fails if the hook string appears in the production bundle. The "% from a bar" button stays in the keyboard order with `aria-disabled` and a hint read by screen readers, and its label names the bar it will use. `/api/sources` is retried with backoff and never overrides a source the visitor already picked. Control borders on the page background now meet 3:1 contrast. The button behaviour is in the demo e2e test.
+- **A boundary test was vacuous for nested files.** "Core does not import rendering" matched only `../render`; it now resolves every import path.
 
 ## What did not work the first time
 
@@ -406,4 +416,5 @@ All are fixed with tests. A few smaller items are listed as known limitations in
 20. **Equal timestamps broke order-independence** (found by an independent review of this document). Open and close were picked by time alone, so trades sharing a millisecond were ordered by arrival. Ties are now broken by `seq`. A burst property test failed with the old rule and passes with the new one.
 21. **Two lookups per frame scanned the whole history** (the gap position and the percent anchor), although only visible bars are drawn. They now use binary search, and the "frame cost does not grow with history" test includes a gap and an anchor.
 22. **Our own fix broke our own benchmark.** Rejecting trades more than 2 minutes in the future was right, but the browser stream test fed a fake clock that ran 20 times faster than real time, so after about 6 s everything it sent was rejected and the 60 Hz figure measured an idle chart. A second independent review caught it. The test now uses real time and asserts the number of applied trades.
-23. **The Vitest cache, again.** Clearing one cache folder was not enough. The stale copy of `vitest` could live in either of two other cache folders. `npm test` now clears all three, and runs have been clean since.
+23. **The Vitest cache, again.** Clearing one cache folder was not enough. The stale copy of `vitest` could live in either of two other cache folders. `npm test` now clears all three.
+24. **And again, without a cache to blame.** Late in the day the same "failed to find the runner" error came back in one shell (Git Bash) even with all three caches deleted, while the same command in PowerShell passed every time. We did not find the cause. The full check was run from PowerShell; every commit is still gated on a full passing run.

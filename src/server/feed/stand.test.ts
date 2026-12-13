@@ -70,6 +70,30 @@ describe('demo stand', () => {
     expect(gaps[0].t - recent.bars[recent.bars.indexOf(gaps[0]) - 1].t).toBe(13 * 60_000);
   });
 
+  it('subscribed carries the server clock and a boot id that changes on every start', async () => {
+    const boots: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const { ws: url } = await start();
+      const c = connect(url);
+      await c.open;
+      c.ws.send(JSON.stringify({ type: 'subscribe', source: 'sim', symbol: 'NOVA' }));
+      await until(() => c.msgs.some((m) => m.type === 'subscribed'));
+      const sub = c.msgs.find((m) => m.type === 'subscribed')!;
+      if (sub.type !== 'subscribed') throw new Error('unreachable');
+      expect(Math.abs(sub.t - Date.now())).toBeLessThan(5000);
+      // Same server, second subscription: same boot id.
+      c.ws.send(JSON.stringify({ type: 'subscribe', source: 'sim', symbol: 'ORBT' }));
+      await until(() => c.msgs.filter((m) => m.type === 'subscribed').length === 2);
+      const again = c.msgs.filter((m) => m.type === 'subscribed')[1];
+      expect(again.type === 'subscribed' && again.boot).toBe(sub.boot);
+      boots.push(sub.boot);
+      c.ws.close();
+      await app!.close();
+      app = undefined;
+    }
+    expect(boots[0]).not.toBe(boots[1]);
+  });
+
   it('rejects bad queries with 400 instead of guessing', async () => {
     const { http } = await start();
     expect((await fetch(`${http}/api/history?source=sim&symbol=XXX`)).status).toBe(404);

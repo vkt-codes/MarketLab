@@ -3,7 +3,7 @@
 // repaired by an idempotent history backfill (mergeBars), so the chart never needs a reload.
 import { Value } from 'typebox/value';
 import type { Bar, Chart } from '../packages/chart/src/index.ts';
-import { HistoryResponseSchema, ServerMsgSchema, type BarDto, type ChaosAction, type ChaosState, type ClientMsg, type SourceId, type SymbolName } from '../src/shared/feed.ts';
+import { HISTORY_MAX, HistoryResponseSchema, ServerMsgSchema, type BarDto, type ChaosAction, type ChaosState, type ClientMsg, type SourceId, type SymbolName } from '../src/shared/feed.ts';
 
 export type FeedStatus = 'connecting' | 'live' | 'reconnecting' | 'offline';
 
@@ -18,6 +18,10 @@ export class FeedClient {
   private gapTimer: ReturnType<typeof setTimeout> | undefined;
   private lastTradeT = 0;
   private stopped = false;
+  /** The server start we are synced with; a different one means its sequence numbers began again. */
+  private boot: string | null = null;
+  /** The socket dropped after it was open: trades may have been missed meanwhile. */
+  private missedWhileAway = false;
   private generation = 0;
   private readonly off: (() => void)[] = [];
   invalidMessages = 0;
@@ -66,6 +70,7 @@ export class FeedClient {
     }
     this.chart.setHistory(h.bars.map(toBar), { lastSeq: h.lastSeq });
     this.lastTradeT = h.bars.length ? h.bars[h.bars.length - 1].t : 0;
+    this.missedWhileAway = false;
     this.connect(gen);
   }
 
@@ -104,15 +109,19 @@ export class FeedClient {
     if (!h || gen !== this.generation) return;
     this.resyncs++;
     this.chart.setHistory(h.bars.map(toBar), { lastSeq: h.lastSeq });
+    this.lastTradeT = h.bars.length ? h.bars[h.bars.length - 1].t : 0;
   }
 
   /** Re-fetch recent bars: covers everything lost while disconnected or dropped. */
   private async backfill(): Promise<void> {
     const gen = this.generation;
     const from = Math.max(0, Math.floor(this.lastTradeT / MIN) * MIN - 3 * MIN);
-    const h = await this.history({ from, limit: 2000 });
+    const h = await this.history({ from, limit: HISTORY_MAX });
     if (!h || gen !== this.generation) return;
     if (h.lastSeq < this.chart.stats().confirmedSeq) return void this.reload(); // server restarted
+    // A full page does not reach the present (a tab asleep for more than a day): merging it
+    // would leave a hole up to now. Start over from recent history instead.
+    if (h.bars.length >= HISTORY_MAX) return void this.reload();
     this.backfills++;
     this.chart.mergeBars(h.bars.map(toBar), { lastSeq: h.lastSeq });
   }
@@ -150,14 +159,20 @@ export class FeedClient {
       }
       switch (m.type) {
         case 'subscribed': {
-          const wasReconnect = this.retry > 0 || this.reconnects > 0;
+          const missed = this.missedWhileAway;
+          this.missedWhileAway = false;
           this.retry = 0;
+          // The server's clock: corrects a device clock that runs behind.
+          this.chart.heartbeat(m.t);
           this.onStatus('live');
-          // The server restarted (a deploy): its sequence numbers began again from 0. Merging
-          // would treat every new trade as a duplicate, so reload the history instead.
-          if (m.seq < this.chart.stats().confirmedSeq) void this.reload();
+          // The server restarted (a deploy): its sequence numbers began again. Merging would
+          // treat new trades as duplicates, so reload the history instead. The boot id catches
+          // a restart even when the new sequence has already grown past ours (a long sleep).
+          const restarted = this.boot !== null && m.boot !== this.boot;
+          this.boot = m.boot;
+          if (restarted || m.seq < this.chart.stats().confirmedSeq) void this.reload();
           // After a reconnect, anything traded meanwhile comes from history.
-          else if (wasReconnect || m.seq > this.chart.stats().confirmedSeq) void this.backfill();
+          else if (missed || m.seq > this.chart.stats().confirmedSeq) void this.backfill();
           break;
         }
         case 'trade':
@@ -166,7 +181,7 @@ export class FeedClient {
           this.chart.pushTrades([{ seq: m.seq, t: m.t, p: Number(m.p), q: Number(m.q) }]);
           break;
         case 'hb':
-          this.chart.heartbeat();
+          this.chart.heartbeat(m.t);
           break;
         case 'correction':
           // A correction fixes bars only; it does not claim every earlier trade arrived.
@@ -180,7 +195,10 @@ export class FeedClient {
     ws.onclose = () => {
       if (this.ws === ws) this.ws = null;
       if (this.stopped || gen !== this.generation) return;
-      if (opened) this.reconnects++;
+      if (opened) {
+        this.reconnects++;
+        this.missedWhileAway = true;
+      }
       this.onStatus(this.retry >= 5 ? 'offline' : 'reconnecting');
       // Exponential backoff with jitter: 0.5 s, 1 s, 2 s ... up to 8 s.
       const delay = Math.min(8000, 500 * 2 ** this.retry) * (0.8 + Math.random() * 0.4);
