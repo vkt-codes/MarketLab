@@ -156,5 +156,5 @@ The chart draws one price series (as candles, a line or an area) plus volume. Se
 
 - [docs/decisions.md](docs/decisions.md): the reasoning. A short version, every feature with the pain it solves and its proof, each decision with the alternatives considered, the decisions we reversed, and what did not work the first time.
 - [docs/porting-flutter.md](docs/porting-flutter.md): the layer map, the `Frame` contract, and what moves to Dart unchanged versus what is rewritten.
-- [docs/architecture.md](docs/architecture.md), [docs/environment.md](docs/environment.md): the stand server's input-validation rules and the environment, written in Russian for the server foundation.
+- [docs/architecture.md](docs/architecture.md), [docs/environment.md](docs/environment.md): the stand server's input-validation rules and the environment, written in Russian.
 - [docs/research.md](docs/research.md): where existing charting tools create friction, and how that shaped the features.

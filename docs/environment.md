@@ -1,6 +1,6 @@
 # Окружение MarketLab
 
-Фундамент `foundation-v1.0`, зафиксирован 2026-12-10. Windows 11 Pro, сборка 10.0.26300, x64.
+Windows 11 Pro, сборка 10.0.26300, x64.
 
 Инфраструктура, зависимости и версии инструментов меняются только при реальной необходимости: новая задача, уязвимость или найденная ошибка.
 
@@ -47,22 +47,14 @@ npm run bench:response            # накладные расходы прове
 | ws | 8.23.2 | runtime |
 | typebox | 1.4.8 | runtime |
 | @fastify/type-provider-typebox | 6.3.1 | runtime |
-| react | 19.3.1 | runtime |
-| react-dom | 19.3.1 | runtime |
-| lightweight-charts | 5.4.0 | runtime |
 | typescript | 6.0.3 | dev |
 | typescript-eslint | 8.75.0 | dev |
 | eslint | 10.16.0 | dev |
 | @eslint/js | 10.0.1 | dev |
 | vite | 8.4.2 | dev |
-| @vitejs/plugin-react | 6.3.1 | dev |
-| tailwindcss | 4.3.5 | dev |
-| @tailwindcss/vite | 4.3.5 | dev |
 | vitest | 5.1.2 | dev |
 | @playwright/test | 1.65.2 | dev |
 | @types/node | 26.6.12 | dev |
-| @types/react | 19.3.3 | dev |
-| @types/react-dom | 19.3.0 | dev |
 | @types/ws | 8.18.2 | dev |
 
 Браузер Playwright: Chromium 159.0.8154.6 (ревизия 1255), вместе с headless shell, FFmpeg 1013 и winldd 1007. Лежит в `%LOCALAPPDATA%\ms-playwright`, в lock-файл не входит и определяется версией Playwright.
@@ -77,7 +69,7 @@ npm run bench:response            # накладные расходы прове
 
 [.vscode/settings.json](../.vscode/settings.json) указывает на TypeScript из `node_modules`. VS Code не переключается на версию проекта без согласия: при первом открытии `.ts`-файла нужно разрешить использование версии рабочей области или выполнить команду **TypeScript: Select TypeScript Version → Use Workspace Version**.
 
-Проверено 2026-12-10: оба процесса `tsserver` запущены из `node_modules/typescript/lib`, в журнале расширения TypeScript видно переключение со встроенного на проектный. Выбор хранится на этой машине: на другой его нужно сделать заново. Встроенный в VS Code 1.149.1 TypeScript сейчас тоже 6.0.3, но после обновления редактора версии могут разойтись.
+Проверено: оба процесса `tsserver` запущены из `node_modules/typescript/lib`, в журнале расширения TypeScript видно переключение со встроенного на проектный. Выбор хранится на этой машине: на другой его нужно сделать заново. Встроенный в VS Code 1.149.1 TypeScript сейчас тоже 6.0.3, но после обновления редактора версии могут разойтись.
 
 ### Линтер
 
@@ -95,7 +87,7 @@ npm run bench:response            # накладные расходы прове
 
 Пакет называется `typebox` (ветка 1.x). Старый `@sinclair/typebox` не подключать: провайдер Fastify требует `typebox ^1.1.14`.
 
-Пример: [схемы](../smoke/shared/schemas.ts), [сервер](../smoke/server.ts), [фронтенд](../smoke/web/main.tsx). Где схемы будут лежать в самом приложении, пока не решено.
+Пример: [схемы](../smoke/shared/schemas.ts), [сервер](../smoke/server.ts). В приложении общие схемы лежат в [src/shared/feed.ts](../src/shared/feed.ts): их используют сервер стенда и демо-страница ([demo/feed.ts](../demo/feed.ts), `Value.Check`).
 
 - Тип берётся из схемы: `type Candle = Static<typeof CandleSchema>`.
 - OpenAPI строит `@fastify/swagger` из тех же схем.
@@ -120,12 +112,12 @@ npm run bench:response            # накладные расходы прове
 
 ## Последняя проверка
 
-2026-12-10, перед тегом `foundation-v1.0`. Версии пакетов не менялись, в `package.json` убраны диапазоны.
+В `package.json` версии записаны без диапазонов.
 
 | Проверка | Результат |
 |---|---|
 | `npm ci --engine-strict` | прошла |
-| `npm run check`: типы, линтер, 398 тестов Vitest, сборка, 2 теста Playwright | прошла |
+| `npm run check`: типы, линтер, 484 теста Vitest, сборка, 43 теста Playwright | прошла |
 | Тесты на намеренно сломанных защитах | на каждой поломке есть падающий тест |
 | `npm run bench:response` | измерено, цифры в [architecture.md](architecture.md#накладные-расходы) |
 | `npm run check:compose` | код 0, контейнеров не осталось |

@@ -312,7 +312,7 @@ Choices we made, used, and then changed, with the reason.
 
 | First decision | Changed to | Why |
 |---|---|---|
-| React + Tailwind + Lightweight Charts (the stack prepared before the brief) | plain TS + CSS, our own renderer | the brief forbids third-party charting libraries and heavy frameworks |
+| React + Tailwind + Lightweight Charts (the initial stack) | plain TS + CSS, our own renderer | the brief forbids third-party charting libraries and heavy frameworks |
 | Simulation as the only data source | Twelve Data live + simulation (D11) | real-data access was granted; the simulation stays for reproducible faults |
 | One global fault switch over HTTP | faults per connection over the visitor's socket (D14) | a public link would let one visitor break the demo for everyone |
 | Every changed bar highlighted as corrected | price changes only; volume refills silent (D6) | REST reconciliation refills the volume of every live bar, so they would have flashed constantly (changed before shipping) |
