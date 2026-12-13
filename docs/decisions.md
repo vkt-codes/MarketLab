@@ -20,7 +20,7 @@ Research behind the feature choices: [research.md](research.md).
 
 ### D2. Zero runtime dependencies, no framework
 
-- **Choice.** The library is plain TypeScript. It builds to ESM (for bundlers) and IIFE (for a plain `<script>`, a WebView or a CMS page), about 10 kB gzip.
+- **Choice.** The library is plain TypeScript. It builds to ESM (for bundlers) and IIFE (for a plain `<script>`, a WebView or a CMS page), about 12 kB gzip, with TypeScript declarations. Every build installs the package into a throwaway project and type-checks a consumer with two module resolutions.
 - **Why.** The brief requires it and forbids React, Vue and Angular. For scale: Lightweight Charts is about 60 kB gzip and uPlot about 22 kB (third-party figures, research.md).
 - **Rejected.**
   - React for the demo. Removed from the stack; the demo is plain TS + CSS.
@@ -94,6 +94,16 @@ The brief grades live updates, reconnects, duplicates, out-of-order data and mis
 ### D10. Feature C: percent change from any chosen bar
 
 Alt+click a bar, or use the button, to rescale the axis to percent change from that bar. Both Lightweight Charts and TradingView anchor percent mode at the first visible bar only (research.md).
+
+### D18. One series, three ways to draw it; two ways to feed it live
+
+- **Series.** The brief asks for "setting series". We keep one price series per chart and let you choose how it is drawn: candles, line or area of closes, with the volume pane on or off (`setSeries`). Data, update rules and scales are the same for all three, so the choice costs nothing in the core.
+- **Not built.** Several series, overlays and indicators. Each needs its own scale rules and legend, and doing them well would have cost the reliability work.
+- **Live input.**
+  - `pushTrades` takes trades (order-independent).
+  - `pushBars` takes whole-bar updates, which many exchange kline streams and test harnesses send. Each update replaces the bar at its time. An optional `seq` stops an older version from rolling a bar back.
+
+Both give the same verdicts.
 
 ### Left out on purpose
 
@@ -189,3 +199,4 @@ Alt+click a bar, or use the button, to rescale the axis to percent change from t
 14. **A rare gap in the simulation.** If the stand starts in the last milliseconds of a minute, the first live trade lands in the next minute, and the current minute had no bar. A test caught it by chance. History now includes the current minute, and a test pins the race.
 15. **Known issue: Vitest sometimes fails to load all test files on the first run after edits** ("failed to find the runner"); the immediate rerun passes. We moved one cache that made it frequent (item 6), but the rest is not explained yet. Every commit is gated on a full passing run.
 16. **Zoom on 1d was stuck after zooming in** (found on a real device). Two causes: the bar-width ceiling equalled the zoom-out floor, and the fitted view did not survive older history arriving (see D3).
+17. **TypeScript consumers could not see the types.** `package.json` pointed `types` at the `.ts` sources, and the `exports` map hid them. A throwaway consumer project got `Could not find a declaration file`. We now emit `.d.ts` files and map them in `exports`. Every build type-checks a consumer with both `bundler` and `node16` resolution. A deliberate wrong call marked `@ts-expect-error` proves the types are real, not `any`.

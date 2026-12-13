@@ -1,0 +1,15 @@
+{
+  // Emits .d.ts files for consumers (the JS comes from Vite). Relative ".ts" imports
+  // are rewritten to ".js" so the declarations work in any TypeScript project.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "rewriteRelativeImportExtensions": true,
+    "outDir": "dist/types",
+    "rootDir": "src",
+    "types": []
+  },
+  "include": ["src"]
+}

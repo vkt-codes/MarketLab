@@ -24,6 +24,15 @@ export interface Trade {
   q: number;
 }
 
+/**
+ * A live update of a whole bar (kline feeds). It replaces the stored bar at its time.
+ * `seq` is optional: when given, an older version of the same bar arriving after a newer
+ * one is ignored instead of rolling the bar back.
+ */
+export interface BarUpdate extends Bar {
+  seq?: number;
+}
+
 /** Why an incoming trade was not applied as-is. */
 export type TradeVerdict =
   | 'applied' // in order, applied

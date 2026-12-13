@@ -54,7 +54,11 @@ export const EN: Labels = {
   anchor: '0% here', empty: 'No data',
 };
 
+export type SeriesType = 'candles' | 'line' | 'area';
+
 export interface RenderOptions {
+  /** How the series is drawn; the data and the core are the same for all types. */
+  series?: SeriesType;
   theme: Theme;
   labels: Labels;
   locale: string;
@@ -206,9 +210,47 @@ export class CanvasRenderer {
       ctx.fillRect(Math.round(c.x - bw / 2), Math.round(plot.h - c.v), bw, Math.ceil(c.v));
     }
 
-    // Candles.
     const stale = f.stale;
-    for (let i = 0; i < f.candles.length; i++) {
+    const type = this.opts.series ?? 'candles';
+    if (type !== 'candles' && f.candles.length > 0) {
+      // Line / area of closes. The last point turns grey when the feed is stale.
+      const first = f.candles[0];
+      const lastC = f.candles[f.candles.length - 1];
+      const color = stale ? t.stale : t.accent;
+      if (type === 'area') {
+        const g = ctx.createLinearGradient(0, 0, 0, f.volumeTop);
+        g.addColorStop(0, t.accent + '55');
+        g.addColorStop(1, t.accent + '05');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(first.x, f.volumeTop);
+        for (const c of f.candles) ctx.lineTo(c.x, c.c);
+        ctx.lineTo(lastC.x, f.volumeTop);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      f.candles.forEach((c, i) => (i === 0 ? ctx.moveTo(c.x, c.c) : ctx.lineTo(c.x, c.c)));
+      ctx.stroke();
+      ctx.lineWidth = 1;
+      for (const c of f.candles) {
+        if (c.revised <= 0) continue;
+        ctx.globalAlpha = c.revised;
+        ctx.strokeStyle = t.accent;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(c.x, c.c, 6, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = 1;
+      }
+    }
+
+    // Candles.
+    for (let i = 0; i < f.candles.length && type === 'candles'; i++) {
       const c = f.candles[i];
       const isLast = i === f.candles.length - 1 && f.last !== null;
       const color = isLast && stale ? t.stale : c.up ? t.up : t.down;

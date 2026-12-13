@@ -2,7 +2,7 @@ import { findGaps, TimeframeView } from './aggregate.ts';
 import { decimalsFor, niceStep, PriceScale } from './price-scale.ts';
 import { Series, type Tick } from './series.ts';
 import { timeTicks, TimeScale, type TimeTick } from './time-scale.ts';
-import { TIMEFRAMES, type Bar, type Gap, type Timeframe, type Trade, type TradeVerdict } from './types.ts';
+import { TIMEFRAMES, type Bar, type BarUpdate, type Gap, type Timeframe, type Trade, type TradeVerdict } from './types.ts';
 
 export interface ModelOptions {
   /** Base interval of history and live bars (ms). Default 1 minute. */
@@ -86,6 +86,8 @@ export class ChartModel {
   private lastBarT: number | null = null;
   /** Base bar time -> when it was corrected by history (feature A highlight). */
   private revised = new Map<number, number>();
+  /** Volume pane on/off (it is also off automatically when the data has no volume). */
+  showVolume = true;
 
   constructor(opts: ModelOptions = {}) {
     this.series = new Series({ interval: opts.baseInterval ?? TIMEFRAMES['1m'], maxBars: opts.maxBars });
@@ -131,6 +133,13 @@ export class ChartModel {
 
   applyTrade(tr: Trade, now: number): TradeVerdict {
     const v = this.series.applyTrade(tr);
+    if (v === 'applied' || v === 'late' || v === 'duplicate') this.lastEventAt = now;
+    this.syncAppend();
+    return v;
+  }
+
+  applyBar(u: BarUpdate, now: number): TradeVerdict {
+    const v = this.series.applyBar(u);
     if (v === 'applied' || v === 'late' || v === 'duplicate') this.lastEventAt = now;
     this.syncAppend();
     return v;
@@ -260,7 +269,7 @@ export class ChartModel {
     for (let i = r.from; i <= r.to; i++) maxV = Math.max(maxV, bars[i].v);
     // Volume takes the lower 20% of the plot, but only when there is volume to show
     // (some feeds, e.g. crypto prices from Twelve Data, have none).
-    const volH = maxV > 0 ? plot.h * 0.2 : 0;
+    const volH = this.showVolume && maxV > 0 ? plot.h * 0.2 : 0;
     base.volumeTop = plot.h - volH;
     this.price.height = plot.h - volH - 8;
     for (let i = r.from; i <= r.to; i++) {
@@ -269,7 +278,7 @@ export class ChartModel {
       base.candles.push({
         x: this.time.x(i, last),
         o: this.price.y(b.o), h: this.price.y(b.h), l: this.price.y(b.l), c: this.price.y(b.c),
-        v: maxV > 0 ? (b.v / maxV) * volH : 0,
+        v: maxV > 0 && volH > 0 ? (b.v / maxV) * volH : 0,
         up: b.c >= b.o,
         revised: rev,
       });

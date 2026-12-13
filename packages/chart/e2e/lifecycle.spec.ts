@@ -104,3 +104,39 @@ test('raw data is not exposed on window or in the DOM', async ({ page }) => {
   expect(leaks.suspicious).toEqual([]);
   expect(leaks.attrLength).toBeLessThan(400);
 });
+
+test('public API from a plain script: kline updates, series types, verdicts and stats', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/embed.html');
+  await expect(page.locator('#c canvas')).toHaveCount(2);
+  const r = await page.evaluate(() => {
+    type C = {
+      pushBars(u: object[]): string[];
+      pushTrades(t: object[]): string[];
+      setSeries(o: object): void;
+      setTimeframe(t: string): void;
+      stats(): { applied: number; duplicate: number; late: number; invalid: number; bars: number };
+    };
+    const chart = (window as unknown as { __chart: C }).__chart;
+    const MIN = 60_000;
+    const now = Math.floor(Date.now() / MIN) * MIN;
+    const bar = { t: now, o: 100, h: 101, l: 99, c: 100.5, v: 5 };
+    const verdicts = chart.pushBars([
+      bar,
+      bar, // duplicate
+      { ...bar, c: 100.8, h: 101.2 }, // update of the same bar
+      { ...bar, t: now - 5 * MIN, c: 98, o: 98, l: 97, h: 99 }, // late: an older bar
+      { ...bar, h: 1 }, // invalid: high below low
+    ]);
+    chart.setSeries({ type: 'area', volume: false });
+    chart.setSeries({ type: 'line' });
+    chart.setTimeframe('4h');
+    const trade = chart.pushTrades([{ seq: 1, t: now + 1000, p: 100.9, q: 1 }]);
+    return { verdicts, trade, stats: chart.stats() };
+  });
+  expect(r.verdicts).toEqual(['applied', 'duplicate', 'applied', 'late', 'invalid']);
+  expect(r.trade).toEqual(['applied']);
+  expect(r.stats).toMatchObject({ duplicate: 1, late: 1, invalid: 1 });
+  expect(errors).toEqual([]);
+});

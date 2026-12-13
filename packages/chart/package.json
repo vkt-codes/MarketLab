@@ -5,11 +5,20 @@
   "type": "module",
   "main": "./dist/marketlab-chart.js",
   "module": "./dist/marketlab-chart.js",
-  "types": "./src/index.ts",
+  "types": "./dist/types/index.d.ts",
   "exports": {
-    ".": "./dist/marketlab-chart.js",
-    "./core": "./src/core/index.ts"
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/marketlab-chart.js",
+      "default": "./dist/marketlab-chart.js"
+    },
+    "./core": {
+      "types": "./dist/types/core/index.d.ts"
+    },
+    "./iife": "./dist/marketlab-chart.iife.js"
   },
-  "files": ["dist", "src"],
+  "files": [
+    "dist"
+  ],
   "license": "MIT"
 }

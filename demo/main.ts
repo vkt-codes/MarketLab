@@ -1,4 +1,4 @@
-import { createChart, type Labels, type Timeframe } from '../packages/chart/src/index.ts';
+import { createChart, type Labels, type SeriesType, type Timeframe } from '../packages/chart/src/index.ts';
 import { SourcesResponseSchema, type ChaosAction, type ChaosState, type SourceId, type SourcesResponse } from '../src/shared/feed.ts';
 import { Value } from 'typebox/value';
 import { FeedClient, type FeedStatus } from './feed.ts';
@@ -76,6 +76,40 @@ themeSel.addEventListener('change', () => {
   }
   chart.setOptions({ theme: effectiveTheme() });
 });
+// Chart type and volume (setSeries): remembered in this browser.
+const seriesSel = $<HTMLSelectElement>('series-type');
+const volBox = $<HTMLInputElement>('volume');
+let seriesType: SeriesType = 'candles';
+try {
+  const v = localStorage.getItem('ml-series');
+  if (v === 'line' || v === 'area' || v === 'candles') seriesType = v;
+  volBox.checked = localStorage.getItem('ml-volume') !== 'off';
+} catch {
+  // Defaults: candles with volume.
+}
+chart.setSeries({ type: seriesType, volume: volBox.checked });
+seriesSel.addEventListener('change', () => {
+  seriesType = seriesSel.value as SeriesType;
+  chart.setSeries({ type: seriesType });
+  try {
+    localStorage.setItem('ml-series', seriesType);
+  } catch {
+    // Not critical.
+  }
+});
+volBox.addEventListener('change', () => {
+  chart.setSeries({ volume: volBox.checked });
+  try {
+    localStorage.setItem('ml-volume', volBox.checked ? 'on' : 'off');
+  } catch {
+    // Not critical.
+  }
+});
+function renderSeriesOptions() {
+  seriesSel.innerHTML = (['candles', 'line', 'area'] as const).map((m) => `<option value="${m}">${d[m]}</option>`).join('');
+  seriesSel.value = seriesType;
+}
+
 function renderThemeOptions() {
   themeSel.innerHTML = (['auto', 'light', 'dark'] as const)
     .map((m) => `<option value="${m}">${d[m === 'auto' ? 'themeAuto' : m === 'light' ? 'themeLight' : 'themeDark']}</option>`)
@@ -168,6 +202,7 @@ function applyLang() {
   renderPct();
   renderSources();
   renderThemeOptions();
+  renderSeriesOptions();
 }
 
 function renderStatus() {

@@ -132,6 +132,47 @@ describe('Series: live update rules', () => {
   });
 });
 
+describe('Series: whole-bar updates (kline feeds)', () => {
+  it('replaces the bar at its time; identical update is a duplicate; older bar is late', () => {
+    const s = new Series({ interval: MINUTE });
+    s.setHistory(history(5));
+    expect(s.applyBar({ ...bar(5), c: 110, h: 111 })).toBe('applied');
+    expect(s.length).toBe(6);
+    expect(s.applyBar({ ...bar(5), c: 110, h: 111 })).toBe('duplicate');
+    expect(s.applyBar({ ...bar(5), c: 112, h: 113 })).toBe('applied');
+    expect(s.last()?.c).toBe(112);
+    expect(s.applyBar({ ...bar(2), c: 50, l: 49, o: 50 })).toBe('late');
+    expect(s.at(2)?.c).toBe(50);
+  });
+
+  it('with seq, an older version of the same bar never rolls it back', () => {
+    const s = new Series({ interval: MINUTE });
+    s.setHistory(history(3));
+    expect(s.applyBar({ ...bar(3), c: 104, v: 30, seq: 2 })).toBe('applied');
+    expect(s.applyBar({ ...bar(3), c: 103, v: 10, seq: 1 })).toBe('stale');
+    expect(s.applyBar({ ...bar(3), c: 104, v: 30, seq: 2 })).toBe('duplicate');
+    expect(s.last()).toMatchObject({ c: 104, v: 30 });
+  });
+
+  it('rejects broken bars and bars before the history start', () => {
+    const s = new Series({ interval: MINUTE });
+    s.setHistory(history(3));
+    expect(s.applyBar({ ...bar(4), h: 0 })).toBe('invalid');
+    expect(s.applyBar({ ...bar(4), seq: 1.5 })).toBe('invalid');
+    expect(s.applyBar(bar(-10))).toBe('stale');
+    expect(s.length).toBe(3);
+  });
+
+  it('aggregates into higher timeframes like trades do', () => {
+    const s = new Series({ interval: MINUTE });
+    s.setHistory(history(15), 0);
+    const v = new TimeframeView(s, 15 * MINUTE);
+    v.get();
+    s.applyBar({ ...bar(15), h: 200 });
+    expect(v.get()).toEqual(aggregate(s.all(), 15 * MINUTE));
+  });
+});
+
 describe('Timeframe aggregation', () => {
   it('aggregates OHLCV correctly', () => {
     const b = history(10);

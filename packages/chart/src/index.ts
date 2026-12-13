@@ -1,14 +1,22 @@
 import { ChartModel, type Frame } from './core/model.ts';
-import type { Bar, FeedStats, Gap, SeqGap, Timeframe, Trade, TradeVerdict } from './core/types.ts';
+import type { Bar, BarUpdate, FeedStats, Gap, SeqGap, Timeframe, Trade, TradeVerdict } from './core/types.ts';
 import { attachInput } from './input/pointer.ts';
-import { CanvasRenderer, DARK, EN, LIGHT, type Labels, type Theme } from './render/canvas.ts';
+import { CanvasRenderer, DARK, EN, LIGHT, type Labels, type SeriesType, type Theme } from './render/canvas.ts';
 
-export type { Bar, FeedStats, Gap, Labels, SeqGap, Theme, Timeframe, Trade, TradeVerdict };
+export type { Bar, BarUpdate, FeedStats, Gap, Labels, SeqGap, SeriesType, Theme, Timeframe, Trade, TradeVerdict };
 export { DARK, EN, LIGHT };
 export { TIMEFRAMES } from './core/types.ts';
 
+/** How the one price series is drawn. Data, update rules and scales are the same. */
+export interface SeriesOptions {
+  type?: SeriesType;
+  /** Show the volume pane (default true; hidden anyway when there is no volume). */
+  volume?: boolean;
+}
+
 export interface ChartOptions {
   timeframe?: Timeframe;
+  series?: SeriesOptions;
   /** 'light' | 'dark' or a full theme. */
   theme?: 'light' | 'dark' | Theme;
   /** BCP 47 locale for numbers and dates, e.g. 'en', 'ru', 'ar'. */
@@ -49,10 +57,14 @@ export interface Chart {
   mergeBars(bars: readonly Bar[], opts?: { lastSeq?: number }): number;
   /** Apply live trades. Duplicates and late trades are handled; returns one verdict per trade. */
   pushTrades(trades: readonly Trade[]): TradeVerdict[];
+  /** Apply live whole-bar updates (kline feeds): each replaces the bar at its time. */
+  pushBars(updates: readonly BarUpdate[]): TradeVerdict[];
   /** Mark the feed alive without data (e.g. a server heartbeat). */
   heartbeat(): void;
   setTimeframe(tf: Timeframe): void;
   getTimeframe(): Timeframe;
+  /** Candles, line or area of closes; volume pane on or off. */
+  setSeries(o: SeriesOptions): void;
   /** Percent mode anchored at a bar time; null = prices. */
   setPercentAnchor(t: number | null): void;
   /** Back to the live edge. */
@@ -81,7 +93,10 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
   const win = container.ownerDocument.defaultView ?? window;
   const model = new ChartModel({ timeframe: options.timeframe, staleAfter: (options.staleAfterSec ?? 5) * 1000 });
   let opts = { ...options };
+  let series: Required<SeriesOptions> = { type: opts.series?.type ?? 'candles', volume: opts.series?.volume ?? true };
+  model.showVolume = series.volume;
   const renderer = new CanvasRenderer(container, {
+    series: series.type,
     theme: resolveTheme(opts.theme),
     labels: { ...EN, ...opts.labels },
     locale: opts.locale ?? 'en',
@@ -226,6 +241,13 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
       schedule();
       return out;
     },
+    pushBars(updates) {
+      alive();
+      const now = Date.now();
+      const out = updates.map((u) => model.applyBar(u, now));
+      schedule();
+      return out;
+    },
     heartbeat() {
       alive();
       model.heartbeat(Date.now());
@@ -239,6 +261,13 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
       emit('timeframe', tf);
     },
     getTimeframe: () => model.timeframe,
+    setSeries(o) {
+      alive();
+      series = { type: o.type ?? series.type, volume: o.volume ?? series.volume };
+      model.showVolume = series.volume;
+      renderer.setOptions({ ...renderer.opts, series: series.type });
+      schedule();
+    },
     setPercentAnchor(t) {
       alive();
       model.setAnchorTime(t);
@@ -258,6 +287,7 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
       alive();
       opts = { ...opts, ...o };
       renderer.setOptions({
+        series: series.type,
         theme: resolveTheme(opts.theme),
         labels: { ...EN, ...opts.labels },
         locale: opts.locale ?? 'en',

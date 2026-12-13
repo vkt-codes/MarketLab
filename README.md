@@ -1,6 +1,6 @@
 # MarketLab Chart
 
-A lean real-time financial chart library written from scratch: a framework-free TypeScript core, a Canvas 2D renderer and zero runtime dependencies (about 10 kB gzip). A demo stand feeds it real market data from Twelve Data, or a simulation that breaks the stream on purpose.
+A lean real-time financial chart library written from scratch: a framework-free TypeScript core, a Canvas 2D renderer and zero runtime dependencies (about 12 kB gzip). A demo stand feeds it real market data from Twelve Data, or a simulation that breaks the stream on purpose.
 
 > Work in progress during the hackathon (2026-12-13). This README will be expanded.
 
@@ -34,7 +34,71 @@ chart.setTimeframe('15m');
 chart.destroy();                         // removes every listener, timer, frame and node
 ```
 
-A plain `<script>` works too: see [demo/embed.html](demo/embed.html).
+Without a bundler, use a plain `<script>` (global `MarketLabChart`): see [demo/embed.html](demo/embed.html). TypeScript declarations ship with the package; every build type-checks a throwaway consumer project against them.
+
+### API reference
+
+Times are UTC epoch milliseconds. Prices and sizes are numbers; the library only draws them, so exact decimals stay in your app.
+
+**Create**
+
+`createChart(container, options?) → Chart`
+
+| Option | Default | |
+|---|---|---|
+| `timeframe` | `'1m'` | `'1m' \| '5m' \| '15m' \| '1h' \| '4h' \| '1d'` (4h and 1d buckets are UTC-aligned) |
+| `series` | `{ type: 'candles', volume: true }` | `type`: `'candles' \| 'line' \| 'area'` |
+| `theme` | `'light'` | `'light' \| 'dark'` or a full `Theme` object |
+| `locale`, `dir`, `timeZone` | `'en'`, `'ltr'`, viewer's | number and date formats; `'rtl'` mirrors the legend and badges |
+| `labels` | English | every text drawn on the canvas (`Labels`) |
+| `staleAfterSec` | `5` | seconds without events before "No updates for Ns" |
+| `autoSize` | `true` | follow the container size; `false` means you call `resize()` |
+| `ariaLabel` | `'Price chart'` | accessible name |
+
+**Data**
+
+| Method | What it does |
+|---|---|
+| `setHistory(bars, { lastSeq? })` | Replace all data. `lastSeq`: the feed sequence already included, so later duplicates are recognised. Broken bars are dropped; returns the count kept. |
+| `mergeBars(bars, { lastSeq? })` | Add or correct bars: backfill after a reconnect, older history, corrections. Idempotent. A changed closed bar is highlighted as corrected. |
+| `pushTrades(trades)` | Live trades `{ seq, t, p, q }`. Returns one verdict per trade: `'applied' \| 'late' \| 'duplicate' \| 'invalid' \| 'stale'`. The resulting bars do not depend on arrival order. |
+| `pushBars(updates)` | Live whole-bar updates (kline feeds) `{ t, o, h, l, c, v, seq? }`. Each replaces the bar at its time. With `seq`, an older version never rolls a bar back. Same verdicts. |
+| `heartbeat()` | The feed is alive without data, so the chart does not show it as stale. |
+
+**View**
+
+| Method | What it does |
+|---|---|
+| `setTimeframe(tf)`, `getTimeframe()` | Switch timeframe; the moment on screen is kept. |
+| `setSeries({ type?, volume? })` | Candles, line or area of closes; volume pane on or off. |
+| `setPercentAnchor(t \| null)` | Percent scale from the bar at `t` (Alt+click does the same). |
+| `scrollToRealtime()` | Back to the live edge. |
+| `resize(width, height)` | Manual size when `autoSize: false`. |
+| `setOptions({ theme?, locale?, dir?, labels?, timeZone? })` | Change presentation at runtime. |
+
+**Inspect and integrate**
+
+| Method or event | What it gives |
+|---|---|
+| `stats()` | Counts of applied, late, duplicate, invalid, stale and revised data; bar count; lost sequence ranges; last confirmed sequence. |
+| `gapsInView()` | Missing intervals currently on screen. |
+| `on('crosshair', fn)` | `{ bar, price }` under the pointer, or `null`. |
+| `on('seqGap', fn)` | Lost live messages: backfill with `mergeBars`. |
+| `on('needOlder', fn)` | `{ before }`: the oldest bar is on screen; load older history with `mergeBars`. |
+| `on('timeframe' \| 'anchor', fn)` | The user changed them. |
+| `destroy()` | Removes every listener, timer, animation frame, observer and DOM node. Any later call throws `chart is destroyed`. |
+
+`on()` returns an unsubscribe function.
+
+**Input**
+
+- **Mouse.** Drag to pan, wheel to zoom at the cursor, double-click to return to now, Alt+click for the percent anchor.
+- **Touch.** Swipe horizontally to pan, pinch to zoom, long-press to pin the crosshair (tap to remove). A vertical swipe scrolls the page.
+- **Keyboard.** Arrow keys pan, `+` and `-` zoom, `End` returns to now.
+
+### One series, on purpose
+
+The chart draws one price series (as candles, a line or an area) plus volume. Several series, overlays and indicators were left out on purpose: depth over breadth. See [decisions.md](docs/decisions.md), D18.
 
 ## Known limitations
 

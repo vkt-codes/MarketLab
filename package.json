@@ -11,7 +11,7 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p packages/chart/tsconfig.core.json",
     "lint": "eslint .",
     "test": "vitest run",
-    "build:lib": "vite build packages/chart",
+    "build:lib": "vite build packages/chart && tsc -p packages/chart/tsconfig.build.json && node packages/chart/scripts/check-consumer.mjs",
     "build:demo": "npm run build:lib && vite build demo",
     "stand": "node --env-file-if-exists=.env src/server/feed/main.ts",
     "dev": "npm run build:lib && vite demo",

@@ -65,6 +65,7 @@ dialog { border: 1px solid var(--line); border-radius: 14px; padding: 0; backgro
 dialog::backdrop { background: rgba(0, 0, 0, .45); }
 .dlg { display: grid; gap: 14px; padding: 20px; margin: 0; }
 .dlg label { display: grid; gap: 6px; color: var(--muted); font-size: 14px; }
+.dlg label.sw { display: flex; color: var(--ink); font-size: 15px; }
 .dlg select { width: 100%; }
 .dlg button[type="submit"] { justify-self: end; min-width: 96px; }
 

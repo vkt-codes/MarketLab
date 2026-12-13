@@ -2,6 +2,7 @@ import {
   alignTime,
   isValidBar,
   type Bar,
+  type BarUpdate,
   type FeedStats,
   type SeqGap,
   type Trade,
@@ -50,6 +51,8 @@ export class Series {
   private lastT: number[] = [];
 
   private ticks: Tick[] = [];
+  /** Highest bar-update version seen per bar time (bounded, recent bars only). */
+  private barSeq = new Map<number, number>();
   private seen = new Set<number>();
   private missing = new Set<number>();
   private historySeq = -1;
@@ -148,6 +151,7 @@ export class Series {
     this.firstT = clean.map((b) => b.t);
     this.lastT = clean.map((b) => b.t);
     this.ticks = [];
+    this.barSeq.clear();
     this.seen.clear();
     this.missing.clear();
     this.revisedAt.clear();
@@ -207,6 +211,63 @@ export class Series {
       this.bump(minT);
     }
     return changed;
+  }
+
+  /**
+   * Apply a whole-bar update (kline feeds). It replaces the bar at its time. Never throws.
+   * - invalid OHLCV: `invalid`; before the known range: `stale`;
+   * - same `seq` as already applied, or identical to the stored bar: `duplicate`;
+   * - older `seq` than already applied for that bar: `stale` (no rollback);
+   * - for a bar older than the newest one: `late` (applied in place).
+   */
+  applyBar(u: BarUpdate): TradeVerdict {
+    if (!isValidBar(u) || (u.seq !== undefined && !Number.isSafeInteger(u.seq))) {
+      this.stats.invalid++;
+      return 'invalid';
+    }
+    const t = alignTime(u.t, this.interval);
+    if (t < this.floorT) {
+      this.stats.stale++;
+      return 'stale';
+    }
+    if (u.seq !== undefined) {
+      const seen = this.barSeq.get(t);
+      if (seen !== undefined && u.seq <= seen) {
+        if (u.seq === seen) this.stats.duplicate++;
+        else this.stats.stale++;
+        return u.seq === seen ? 'duplicate' : 'stale';
+      }
+      this.barSeq.set(t, u.seq);
+      if (this.barSeq.size > 2000) {
+        const keys = [...this.barSeq.keys()].sort((a, b) => a - b);
+        for (const k of keys.slice(0, keys.length - 1000)) this.barSeq.delete(k);
+      }
+    }
+    const bar: Bar = { t, o: u.o, h: u.h, l: u.l, c: u.c, v: u.v };
+    const i = lowerBound(this.bars, t, (x) => x.t);
+    const cur = this.bars[i];
+    const newest = this.bars[this.bars.length - 1];
+    if (cur && cur.t === t) {
+      if (sameBar(cur, bar)) {
+        this.stats.duplicate++;
+        return 'duplicate';
+      }
+      this.bars[i] = bar;
+      this.firstT[i] = t;
+      this.lastT[i] = t;
+    } else {
+      this.bars.splice(i, 0, bar);
+      this.firstT.splice(i, 0, t);
+      this.lastT.splice(i, 0, t);
+    }
+    this.trim();
+    this.bump(t);
+    if (newest && t < newest.t) {
+      this.stats.late++;
+      return 'late';
+    }
+    this.stats.applied++;
+    return 'applied';
   }
 
   /** Apply one live trade. Never throws; the verdict says what happened. */
