@@ -73,6 +73,8 @@ themeSel.addEventListener('change', () => {
     // Not critical: the choice just will not be remembered.
   }
   chart.setOptions({ theme: effectiveTheme() });
+  // Samsung Internet's own dark mode reads color-scheme only while loading: reload once.
+  if (/SamsungBrowser/.test(navigator.userAgent)) location.reload();
 });
 function renderThemeOptions() {
   themeSel.innerHTML = (['auto', 'light', 'dark'] as const)

@@ -5,6 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- Tells browsers with their own dark modes (e.g. Samsung Internet) that the page handles both. -->
 <meta name="color-scheme" content="light dark">
+<script>
+  // Before the first paint: apply the saved theme, so there is no flash of the wrong one and
+  // browsers that read color-scheme only while loading (forced dark modes) see the choice.
+  try {
+    var m = localStorage.getItem('ml-theme');
+    if (m === 'light' || m === 'dark') {
+      document.documentElement.dataset.theme = m;
+      document.querySelector('meta[name="color-scheme"]').setAttribute('content', 'only ' + m);
+    }
+  } catch (e) {}
+</script>
 <title>MarketLab Chart</title>
 <link rel="stylesheet" href="./style.css">
 </head>
