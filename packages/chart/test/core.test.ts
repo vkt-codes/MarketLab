@@ -97,7 +97,18 @@ describe('Series: live update rules', () => {
     expect(s.length).toBe(6);
   });
 
-  it('a volume-only change is a silent fill, not a correction', () => {
+  it('a backfill catching up on the forming bar is not a correction; older bars are', () => {
+    const s = new Series({ interval: MINUTE });
+    s.setHistory(history(5), 0);
+    // The server's newest bar is ahead of ours (trades in flight): silent.
+    expect(s.mergeBars([{ ...bar(4), c: 105, h: 106 }], 10)).toBe(1);
+    expect(s.stats.revised).toBe(0);
+    // A changed closed bar in the same kind of merge is a real correction.
+    expect(s.mergeBars([{ ...bar(2), l: 90 }], 11)).toBe(1);
+    expect(s.stats.revised).toBe(1);
+  });
+
+    it('a volume-only change is a silent fill, not a correction', () => {
     const s = new Series({ interval: MINUTE });
     s.setHistory([{ ...bar(0), v: 0 }]);
     expect(s.mergeBars([bar(0)])).toBe(1);

@@ -168,6 +168,9 @@ export class Series {
     let changed = 0;
     let minT = Infinity;
     this.lastRevised = [];
+    // A backfill (lastSeq given) may carry the still-forming bar slightly ahead of us
+    // (trades in flight). Catching up on that bar is not a correction.
+    const liveT = lastSeq !== undefined ? this.bars[this.bars.length - 1]?.t : undefined;
     const now = this.versionNo + 1;
     for (const b of clean) {
       const i = lowerBound(this.bars, b.t, (x) => x.t);
@@ -179,7 +182,7 @@ export class Series {
         this.bars[i] = b;
         this.firstT[i] = b.t;
         this.lastT[i] = b.t;
-        if (priceChanged) {
+        if (priceChanged && !(liveT !== undefined && b.t >= liveT)) {
           this.revisedAt.set(b.t, now);
           this.stats.revised++;
           this.lastRevised.push(b.t);
