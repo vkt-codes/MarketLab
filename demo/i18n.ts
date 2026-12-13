@@ -56,7 +56,7 @@ export const en = {
   live_edge: 'Go to now',
   // Chart canvas labels.
   c_open: 'O', c_high: 'H', c_low: 'L', c_close: 'C', c_volume: 'V',
-  c_gap: '{n} missing', c_stale: 'No updates for {n}s', c_lost: '{n} updates lost, refilling',
+  c_gap: '{n} missing', c_stale: 'No updates for {n}s', c_lost: 'Updates lost: {n}, refilling',
   c_pathTicks: 'Inside this bar (trades)', c_pathBars: 'Inside this bar (1m bars)', c_pathNone: 'No intra-bar data',
   c_anchor: '0% here', c_empty: 'No data',
 };

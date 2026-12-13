@@ -49,7 +49,7 @@ export interface Labels {
 
 export const EN: Labels = {
   open: 'O', high: 'H', low: 'L', close: 'C', volume: 'V',
-  gap: '{n} missing', stale: 'No updates for {n}s', lost: '{n} updates lost, refilling',
+  gap: '{n} missing', stale: 'No updates for {n}s', lost: 'Updates lost: {n}, refilling',
   pathTicks: 'Inside this bar (trades)', pathBars: 'Inside this bar (1m bars)', pathNone: 'No intra-bar data',
   anchor: '0% here', empty: 'No data',
 };

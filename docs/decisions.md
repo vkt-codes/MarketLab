@@ -151,7 +151,7 @@ The brief grades live updates, reconnects, duplicates, out-of-order data and mis
 
 - **Missing intervals** appear as a hatched band with "N missing". Lightweight Charts' request to stop connecting lines over gaps has been open since 2021 (#699).
 - **Stale feed.** "No updates for Ns" appears on the chart, and the last candle turns grey. We found no such indicator in Lightweight Charts or TradingView.
-- **Lost messages** show "N updates lost, refilling" until the backfill lands.
+- **Lost messages** show "Updates lost: N, refilling" until the backfill lands.
 - **Corrected bars** get a fading outline.
 - **Heartbeats stop when the upstream dies,** so a dead Twelve Data connection shows as stale instead of looking healthy.
 - **Alternatives considered.**
