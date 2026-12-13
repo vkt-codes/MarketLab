@@ -2,6 +2,8 @@
 
 A lean real-time financial chart library written from scratch: a framework-free TypeScript core, a Canvas 2D renderer and zero runtime dependencies (14.9 kB gzip as ESM, 13.4 kB as a plain script; measured from the build). A demo stand feeds it real market data from Twelve Data, or a simulation that breaks the stream on purpose.
 
+**Status: a working prototype, not a finished product.** The core is tested and the demo runs publicly, but the library still needs work, above all more kinds of charts. See [Next steps](#next-steps).
+
 ## Run it
 
 ```bash
@@ -167,6 +169,32 @@ The chart draws one price series (as candles, a line or an area) plus volume. Se
 
 - **Touch is tested with synthetic events.** The e2e tests dispatch touch pointer events in an emulated phone viewport, which proves the gesture logic but not how a real browser hands gestures over (for example, whether it zooms the page first). Real-device checks were done by hand on Android (Chrome, Samsung Internet).
 - **iOS / Safari (WebKit) is not tested.** All automated tests run in Chromium (desktop and an emulated Android phone), and a real Android phone was checked by hand. The library uses only standard APIs that Safari supports: Canvas 2D, Pointer Events, ResizeObserver (with a manual fallback) and Intl. It also blocks iOS page-zoom gestures over the chart. So we expect it to work on iPhone and iPad, but that is an expectation, not a verified result.
+
+## Next steps
+
+The project needs further development. What we would do next, roughly in order:
+
+**More charts**
+- Several series on one chart, for example to compare symbols or show one in percent against another.
+- Indicators and overlays on the price pane: moving averages, VWAP, Bollinger bands.
+- Separate indicator panes below the price (RSI, MACD), sharing one time axis.
+- More series types: OHLC bars, histogram, baseline, Heikin-Ashi.
+- Drawing tools: trend lines, horizontal price levels, ranges.
+
+**Data and feeds**
+- A trading-session calendar, so nights, weekends and holidays of stock markets are not shown as gaps.
+- The reconnect and backfill recipe ([demo/feed.ts](demo/feed.ts)) as a small, tested adapter inside the library, not only in the demo.
+- A guard against a single absurd sequence number.
+
+**Platforms and access**
+- Tests on real iOS devices (Safari/WebKit) and real touch, not only emulated.
+- Keyboard pointing at bars, so the crosshair and the percent anchor work without a mouse.
+- A Flutter prototype of the core, following [docs/porting-flutter.md](docs/porting-flutter.md).
+
+**Delivery and operations**
+- Publishing the package to npm, with versioned API docs.
+- Stand server: a maximum connection lifetime, per-symbol liveness for live data, and a verified proxy setup for the per-IP limits.
+- Tests for the demo client's retry paths, and end-to-end checks that the visible range survives resizing and timeframe switches.
 
 ## Read more
 
