@@ -4,7 +4,7 @@ import { ChartModel, MINUTE, type Trade } from '../src/core/index.ts';
 // A day of live trading (one trade per second) compressed into a test:
 // every internal structure must stay within its bound, whatever the input.
 describe('Soak: 24 h of live trades through the platform-free model', () => {
-  it('stays bounded and fast with timeframe switches, gaps and duplicates', () => {
+  it('stays bounded and fast with timeframe switches and duplicates', () => {
     const maxBars = 1000; // below 1440 minutes of a day: trimming must kick in
     const m = new ChartModel({ maxBars });
     m.setLayout({ width: 1200, height: 600, axisRight: 64, axisBottom: 28 });

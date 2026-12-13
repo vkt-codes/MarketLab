@@ -79,7 +79,7 @@ IDs follow the order in which decisions were made; sections group them by topic.
 
 ### D2. Zero runtime dependencies, no framework
 
-- **Choice.** The library is plain TypeScript. It builds to ESM (for bundlers) and IIFE (for a plain `<script>`, a WebView or a CMS page), 13.6 kB and 12.2 kB gzip (measured), with TypeScript declarations. Every build installs the package into a throwaway project and type-checks a consumer with two module resolutions.
+- **Choice.** The library is plain TypeScript. It builds to ESM (for bundlers) and IIFE (for a plain `<script>`, a WebView or a CMS page), 14.9 kB and 13.4 kB gzip (measured), with TypeScript declarations. Every build installs the package into a throwaway project and type-checks a consumer with two module resolutions.
 - **Why.** The brief requires it and forbids React, Vue and Angular. For scale: Lightweight Charts is about 60 kB gzip and uPlot about 22 kB (third-party figures, research.md).
 - **Rejected.**
   - React for the demo. Removed from the stack; the demo is plain TS + CSS.
@@ -238,7 +238,7 @@ Both give the same verdicts.
 
 - **Choice.** Fault toggles (duplicates, reordering, drops) and actions (disconnect, silence) travel on the visitor's own WebSocket and affect only that connection. "Trading halt" and "bar correction" change the shared simulated market, and the UI says so.
 - **Why.** On a public link, a global fault switch would let one visitor break the demo for everyone, judges included.
-- **Limits.** Max 200 browser connections (close code 1013 above that), and one fault action per second per connection.
+- **Limits.** Max 200 browser connections (above that, HTTP 503 before the WebSocket upgrade), and one fault action per second per connection.
 - **Alternatives considered.**
   - *A global fault switch over HTTP.* That was the first version, and it is wrong for a public link.
   - *Per-visitor state keyed by a cookie.* More moving parts than putting the controls on the socket the faults apply to.
@@ -288,7 +288,7 @@ Both give the same verdicts.
 - **Alternatives considered for touch.**
   - *`touch-action: none`* (what LWC documents). Every gesture belongs to the chart, but the page can no longer be scrolled over it, which traps users on phones.
   - *Long-press shows the crosshair only while held.* That was the first version; it is hard to read with a finger covering the chart.
-- **One inline script, on purpose.** The demo page has an 8-line script in `<head>` that applies the saved theme before the first paint; a module script runs too late and the page would flash the wrong theme. The library has no inline code. The cost is duplication with `applyThemeMode()` in `demo/main.ts`, and both places point at each other.
+- **One inline script, on purpose.** The demo page has a short script in `<head>` (about 20 lines with comments) that applies the saved theme before the first paint; a module script runs too late and the page would flash the wrong theme. The library has no inline code. The cost is duplication with `applyThemeMode()` in `demo/main.ts`, and both places point at each other.
 
 ## Packaging and deployment
 
@@ -349,7 +349,7 @@ Late in the day we ran five independent reviews with no context: core, rendering
   - A crashed stand exited with code 0, so Railway would not restart it; verified fixed by killing the stand in the container.
   - Live data stayed off after one 429 until a restart.
   - An upstream that accepts and drops would have been reconnected every second.
-- **Public-demo abuse.** Per-IP socket limits in Nginx; an Origin check; slow-client and flood guards; cooldowns on shared simulation actions. Trade-off: Nginx trusts `X-Forwarded-For` from any source, because Railway's proxy addresses are not documented. Otherwise all viewers could look like one address and hit the per-IP limit together. A spoofer can dodge the limit, but real viewers are never blocked.
+- **Public-demo abuse.** Per-IP socket limits in Nginx; an Origin check; slow-client and flood guards; cooldowns on shared simulation actions. Trade-off: Nginx trusts `X-Forwarded-For` from any source, because Railway's proxy addresses are not documented; otherwise all viewers could look like one address. Round 2 made it take the rightmost entry (the one Railway's edge appends), so a forged header no longer dodges the limit. This assumes exactly one proxy hop, which we could not verify.
 - **API honesty.**
   - The crosshair event handed out the internal bar; now a copy.
   - Some methods did not throw after `destroy()`; now all do.
@@ -391,6 +391,28 @@ The smaller round-2 items were fixed afterwards. Library and stand changes have 
 - **Cost per frame and per trade.** The highlight of corrected bars was computed as corrections times visible bars; now one pass. The lost-update count no longer sorts on every frame, and the `seqGap` check sorts only when the missing set changed.
 - **Demo.** The test hook (`?e2e`) is no longer in the production build: the e2e tests run against a separate `--mode e2e` build, and `npm run check` fails if the hook string appears in the production bundle. The "% from a bar" button stays in the keyboard order with `aria-disabled` and a hint read by screen readers, and its label names the bar it will use. `/api/sources` is retried with backoff and never overrides a source the visitor already picked. Control borders on the page background now meet 3:1 contrast. The button behaviour is in the demo e2e test.
 - **A boundary test was vacuous for nested files.** "Core does not import rendering" matched only `../render`; it now resolves every import path.
+
+## Independent review, round 3
+
+Five fresh reviewers again. Scores: core 7, rendering and API 7, server and deployment 6, demo 8; the judge gave 8, 7.5, 8.5, 7, 9 and 9 for the six criteria of the brief. Fixed (the library changes and the crash fix with tests; the outage reconcile and the demo's retries without a test of their own):
+- **A remote crash, again in the upgrade path.** A request target such as `//a:b/../ws` made `new URL()` throw in a raw listener outside the framework's error handling, and the process died; six such requests would have used up the platform's restarts. Fixed first and deployed on its own: a plain path comparison and a catch-all that drops only that socket. The regression test fails on the old code.
+- **A backfill could erase live trades.** A history snapshot taken at seq 4 replaced the forming bar after trade 5 had already reached it; trade 5 counted as seen, so it was lost for good. Trades newer than the snapshot are now replayed on top of it.
+- **`pushTrades([null])` still threw.** Our round-2 guard sat in the series, but the model read `t` first. Now both layers return `invalid`.
+- **The percent anchor drifted with timeframes.** 1m to 1h to 1m left it on the hour bar. The chart now keeps the time the user chose and re-aligns it per timeframe. A NaN anchor made two synced charts recurse; it now means "off".
+- **Prices printed with the axis step.** EUR/USD at 1.08357 showed as 1.1 in percent mode. OHLC and the last price now use the instrument's own precision.
+- **Smaller ones.** `lastSeq: null` or `NaN` broke gap tracking; future bars in history became the newest bar; a corrected bar kept drawing its removed prints as the intra-bar path; the 1d crosshair label used local time under a UTC axis; gap labels overlapped; the axis stayed wide after returning to the live edge; `setOptions({ labels })` dropped earlier labels; modifier-clicks on the price axis anchored the last bar; at most 1,000 corrections are highlighted at once, so frame cost stays bounded.
+- **Screen readers** now hear feed-health changes (stale, lost messages) through a status region next to the canvas, announced once per change.
+- **Server.** An upstream outage longer than 30 minutes left a permanent hole in live history (the reconnect reconcile kept only bars before the last live one); it now keeps every closed minute it fetches (the last two hours; a longer outage still leaves an older hole until the next restart). Halts and corrections have longer shared cooldowns, so one visitor cannot keep the simulation halted most of the time. Railway may restart the container 10 times instead of 5.
+- **Demo.** A failed reload after a server restart is retried (otherwise the chart froze while looking live); failed backfills are retried; `/api/sources` is re-checked while live data is off; the status region is written only on change; `embed.html` exposes its chart for tests only with `?e2e`; contrast of the status dot, the settings dialog edge and the dimmed % button.
+- **Docs.** Stale sizes, line counts, a close code and a test title were corrected; the `./core` export had types but no code and was removed; the README now says how to use the library outside this repo and gives the reconnect recipe the demo follows.
+
+Not fixed, by choice or for lack of time:
+- a single absurd sequence number is trusted (README, Known limitations);
+- connections have no maximum lifetime, so a few addresses could hold all 200 slots; the per-IP limit assumes exactly one proxy hop in front of Nginx, which we could not verify;
+- a live symbol that stops ticking while the upstream connection stays healthy keeps showing as live;
+- keyboard users cannot point at a bar, so the % button stays unavailable for them;
+- `research.md` covers Lightweight Charts and TradingView in depth and the other tools only briefly;
+- the resize and timeframe e2e tests do not yet assert that the visible range survives.
 
 ## What did not work the first time
 

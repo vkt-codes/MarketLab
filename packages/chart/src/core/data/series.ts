@@ -27,6 +27,16 @@ export interface Tick {
   p: number;
 }
 
+interface StoredTick extends Tick {
+  q: number;
+  seq: number;
+}
+
+/** A usable sequence number, or undefined (null, NaN, fractions and the like are ignored). */
+function validSeq(v: number | undefined): number | undefined {
+  return Number.isSafeInteger(v) ? v : undefined;
+}
+
 /**
  * Base series: the single source of truth for one symbol.
  *
@@ -54,7 +64,8 @@ export class Series {
   private firstSeq: number[] = [];
   private lastSeq: number[] = [];
 
-  private ticks: Tick[] = [];
+  /** Recent live trades, sorted by time (feature B, and replay after a backfill). */
+  private ticks: StoredTick[] = [];
   /** Highest bar-update version seen per bar time (bounded, recent bars only). */
   private barSeq = new Map<number, number>();
   private seen = new Set<number>();
@@ -109,7 +120,7 @@ export class Series {
   ticksIn(from: number, to: number): Tick[] {
     const lo = lowerBound(this.ticks, from, (x) => x.t);
     const hi = lowerBound(this.ticks, to, (x) => x.t);
-    return this.ticks.slice(lo, hi);
+    return this.ticks.slice(lo, hi).map((k) => ({ t: k.t, p: k.p }));
   }
 
   /** When a bar was last revised by a history merge (for highlighting), or undefined. */
@@ -164,7 +175,9 @@ export class Series {
    * Replace everything with a history snapshot.
    * `lastSeq` is the feed sequence the snapshot already includes: older trades are duplicates.
    */
-  setHistory(bars: readonly Bar[], lastSeq = -1): number {
+  setHistory(bars: readonly Bar[], lastSeqIn?: number): number {
+    // null or NaN (e.g. from JSON) would mean phantom gaps or no gap tracking at all.
+    const lastSeq = validSeq(lastSeqIn) ?? -1;
     const clean = sanitize(bars, this.interval).slice(-this.maxBars);
     this.bars = clean;
     this.firstT = clean.map((b) => b.t);
@@ -189,7 +202,8 @@ export class Series {
    * Merge bars into the series (backfill after reconnect, older history, server corrections).
    * Existing bars at the same time are replaced. Returns how many bars were added or changed.
    */
-  mergeBars(bars: readonly Bar[], lastSeq?: number): number {
+  mergeBars(bars: readonly Bar[], lastSeqIn?: number): number {
+    const lastSeq = validSeq(lastSeqIn);
     const clean = sanitize(bars, this.interval);
     let changed = 0;
     let minT = Infinity;
@@ -202,14 +216,32 @@ export class Series {
       const i = lowerBound(this.bars, b.t, (x) => x.t);
       const cur = this.bars[i];
       if (cur && cur.t === b.t) {
-        if (sameBar(cur, b)) continue;
+        // Live trades newer than the snapshot (seq > lastSeq) already reached this bar: the
+        // snapshot does not include them, and they will never be re-delivered (they count as
+        // seen). Replay them on top of the snapshot instead of losing them.
+        const lo = lowerBound(this.ticks, b.t, (x) => x.t);
+        const hi = lowerBound(this.ticks, b.t + this.interval, (x) => x.t);
+        const after = lastSeq === undefined ? [] : this.ticks.slice(lo, hi).filter((k) => k.seq > lastSeq);
+        const nb: Bar = { ...b };
+        let lastTick: StoredTick | undefined;
+        for (const k of after) {
+          nb.h = Math.max(nb.h, k.p);
+          nb.l = Math.min(nb.l, k.p);
+          nb.v += k.q;
+          if (!lastTick || k.t > lastTick.t || (k.t === lastTick.t && k.seq > lastTick.seq)) lastTick = k;
+        }
+        if (lastTick) nb.c = lastTick.p;
+        if (sameBar(cur, nb)) continue;
         // A price change is a correction (highlighted); a volume-only change is a silent fill.
-        const priceChanged = cur.o !== b.o || cur.h !== b.h || cur.l !== b.l || cur.c !== b.c;
-        this.bars[i] = b;
+        const priceChanged = cur.o !== nb.o || cur.h !== nb.h || cur.l !== nb.l || cur.c !== nb.c;
+        this.bars[i] = nb;
         this.firstT[i] = b.t;
-        this.lastT[i] = b.t;
+        this.lastT[i] = lastTick ? lastTick.t : b.t;
         this.firstSeq[i] = -Infinity;
-        this.lastSeq[i] = -Infinity;
+        this.lastSeq[i] = lastTick ? lastTick.seq : -Infinity;
+        // Trades the corrected bar no longer contains (a removed bad print) must not be drawn
+        // as its intra-bar path.
+        for (let k = hi - 1; k >= lo; k--) if (this.ticks[k].p > nb.h || this.ticks[k].p < nb.l) this.ticks.splice(k, 1);
         if (priceChanged && !(liveT !== undefined && b.t >= liveT)) {
           this.revisedAt.set(b.t, now);
           if (this.revisedAt.size > 1000) this.revisedAt.delete(this.revisedAt.keys().next().value!);
@@ -357,7 +389,7 @@ export class Series {
     bar.v += tr.q;
 
     const k = lowerBound(this.ticks, tr.t + 1, (x) => x.t);
-    this.ticks.splice(k, 0, { t: tr.t, p: tr.p });
+    this.ticks.splice(k, 0, { t: tr.t, p: tr.p, q: tr.q, seq: tr.seq });
     if (this.ticks.length > this.maxTicks) this.ticks.splice(0, this.ticks.length - this.maxTicks);
 
     this.trim();

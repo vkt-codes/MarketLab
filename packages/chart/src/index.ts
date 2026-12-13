@@ -161,7 +161,15 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
    */
   const relayoutIfNeeded = () => {
     if (neededAxis() > axisRight) layout();
+    // Back at the live edge, give back width the older labels needed (with some slack, so it
+    // does not flip back and forth).
+    else if (lastNeed > 0 && lastNeed < axisRight - 8 && model.time.following()) {
+      axisRight = Math.max(56, lastNeed);
+      model.setLayout({ width, height, axisRight, axisBottom: 28 });
+    }
   };
+  /** Axis width the last drawn frame needed. */
+  let lastNeed = 0;
 
   const draw = () => {
     raf = 0;
@@ -177,6 +185,7 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
       f = model.frame(Date.now());
       baseDirty = true;
     }
+    lastNeed = renderer.axisWidthFor(f);
     if (baseDirty) {
       renderer.drawBase(f);
       baseDirty = model.animating(Date.now());
@@ -243,8 +252,9 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
     reset: () => { model.reset(); schedule(); },
     pick: (x, _y, mod) => {
       if (!mod) return;
+      const before = model.anchorTime;
       model.anchorAtX(model.anchorTime === null ? x : null);
-      emit('anchor', model.anchorTime);
+      if (model.anchorTime !== before) emit('anchor', model.anchorTime);
       schedule();
     },
   }, ac.signal);
@@ -375,7 +385,8 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
     setPercentAnchor(t) {
       alive();
       const before = model.anchorTime;
-      model.setAnchorTime(t);
+      // undefined or NaN would never equal itself and make synced charts recurse: treat as "off".
+      model.setAnchorTime(typeof t === 'number' && Number.isFinite(t) ? t : null);
       // No event when nothing changed: two charts synced through 'anchor' must not recurse.
       if (model.anchorTime !== before) emit('anchor', model.anchorTime);
       schedule();
@@ -391,7 +402,8 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
     },
     setOptions(o) {
       alive();
-      const next = { ...opts, ...o };
+      // Labels merge with the ones set before: patching one label keeps the rest translated.
+      const next = { ...opts, ...o, labels: { ...opts.labels, ...o.labels } };
       // Validated by the renderer before any state changes: a bad locale throws, nothing breaks.
       renderer.setOptions({
         series: series.type,

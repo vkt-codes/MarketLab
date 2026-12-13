@@ -162,7 +162,7 @@ describe('demo stand', () => {
     b.ws.close();
   });
 
-  it('refuses connections over the limit with 1013', async () => {
+  it('refuses connections over the limit with HTTP 503 before the upgrade', async () => {
     app = await buildStand({ tickMs: 60_000, maxClients: 2, live: { apiKey: undefined } });
     const http = await app.listen({ host: '127.0.0.1', port: 0 });
     const url = http.replace('http', 'ws') + '/ws';

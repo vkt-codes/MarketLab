@@ -54,7 +54,7 @@ test('plain <script> embed works and destroy() leaves nothing behind', async ({ 
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.addInitScript(probe);
-  await page.goto('/embed.html');
+  await page.goto('/embed.html?e2e');
   await expect(page.locator('#c canvas')).toHaveCount(2);
 
   const before = await page.evaluate(counts);
@@ -86,7 +86,7 @@ test('plain <script> embed works and destroy() leaves nothing behind', async ({ 
 });
 
 test('raw data is not exposed on window or in the DOM', async ({ page }) => {
-  await page.goto('/embed.html');
+  await page.goto('/embed.html?e2e');
   await expect(page.locator('#c canvas')).toHaveCount(2);
   const leaks = await page.evaluate(() => {
     const own = Object.keys(window).filter((k) => !k.startsWith('__'));
@@ -102,13 +102,15 @@ test('raw data is not exposed on window or in the DOM', async ({ page }) => {
     return { suspicious, attrLength: attrs.length };
   });
   expect(leaks.suspicious).toEqual([]);
-  expect(leaks.attrLength).toBeLessThan(400);
+  // Fixed styles and ARIA attributes of the root, the canvases and the status region (about
+  // 420 characters): a series in attributes would be thousands.
+  expect(leaks.attrLength).toBeLessThan(600);
 });
 
 test('public API from a plain script: kline updates, series types, verdicts and stats', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/embed.html');
+  await page.goto('/embed.html?e2e');
   await expect(page.locator('#c canvas')).toHaveCount(2);
   const r = await page.evaluate(() => {
     type C = {
@@ -150,7 +152,7 @@ test('public API from a plain script: kline updates, series types, verdicts and 
 test('API contract after the review: copies, errors after destroy, safe options, any colour', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/embed.html');
+  await page.goto('/embed.html?e2e');
   await expect(page.locator('#c canvas')).toHaveCount(2);
   const box = (await page.locator('#c').boundingBox())!;
   await page.evaluate(() => {
@@ -209,7 +211,7 @@ test('API contract after the review: copies, errors after destroy, safe options,
 });
 
 test('resizing never shows a blank frame', async ({ page }) => {
-  await page.goto('/embed.html');
+  await page.goto('/embed.html?e2e');
   await expect(page.locator('#c canvas')).toHaveCount(2);
   const blank = await page.evaluate(async () => {
     const box = document.getElementById('c')!;
@@ -236,7 +238,7 @@ test('resizing never shows a blank frame', async ({ page }) => {
 test('two charts synced through the anchor event do not recurse', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/embed.html');
+  await page.goto('/embed.html?e2e');
   await expect(page.locator('#c canvas')).toHaveCount(2);
   const r = await page.evaluate(() => {
     type C = { setHistory(b: object[], o?: object): void; setPercentAnchor(t: number | null): void; on(e: string, f: (v: unknown) => void): () => void };

@@ -19,7 +19,8 @@
     return { t: t0 + i * MIN, o, h: Math.max(o, c) + 0.3, l: Math.min(o, c) - 0.3, c, v: 100 };
   });
   chart.setHistory(bars, { lastSeq: 0 });
-  window.__chart = chart; // for the test harness only
+  // For the test harness only, and only on request: a normal visit leaves no global behind.
+  if (new URLSearchParams(location.search).has('e2e')) window.__chart = chart;
 </script>
 </body>
 </html>

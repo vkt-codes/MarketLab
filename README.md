@@ -1,6 +1,6 @@
 # MarketLab Chart
 
-A lean real-time financial chart library written from scratch: a framework-free TypeScript core, a Canvas 2D renderer and zero runtime dependencies (13.6 kB gzip as ESM, 12.2 kB as a plain script; measured from the build). A demo stand feeds it real market data from Twelve Data, or a simulation that breaks the stream on purpose.
+A lean real-time financial chart library written from scratch: a framework-free TypeScript core, a Canvas 2D renderer and zero runtime dependencies (14.9 kB gzip as ESM, 13.4 kB as a plain script; measured from the build). A demo stand feeds it real market data from Twelve Data, or a simulation that breaks the stream on purpose.
 
 ## Run it
 
@@ -33,6 +33,20 @@ chart.destroy();                         // removes every listener, timer, frame
 ```
 
 Without a bundler, use a plain `<script>` (global `MarketLabChart`), see [demo/embed.html](demo/embed.html), or `<script type="module">` with the ESM build.
+
+**Outside this repo.** The package is not on npm. Build it, then copy `packages/chart/package.json` and `packages/chart/dist/` into your project's `node_modules/@marketlab/chart/` and import from `'@marketlab/chart'`. Every build does exactly this in a throwaway project and type-checks a consumer there ([check-consumer.mjs](packages/chart/scripts/check-consumer.mjs)). Or copy `dist/marketlab-chart.iife.js` next to your page and load it with a `<script>` tag.
+
+```bash
+npm ci && npm run build:lib    # packages/chart/dist: ESM, IIFE, .d.ts
+```
+
+**Keeping a live feed correct (the recipe the demo uses, [demo/feed.ts](demo/feed.ts)):**
+1. Load history with the feed position it includes: `setHistory(bars, { lastSeq })`.
+2. Push live trades as they come: `pushTrades(...)`. Duplicates and late trades are handled.
+3. On `seqGap`, wait a moment (late trades often arrive), then fetch recent bars and `mergeBars(bars, { lastSeq })`. Live trades newer than that snapshot are kept.
+4. After a reconnect, do the same backfill. If the server restarted (its sequence numbers began again; the demo stand sends a boot id), call `setHistory` instead.
+5. Pass the server's clock to `heartbeat(serverTime)`, so a device clock that runs behind does not reject live data.
+6. On `needOlder`, fetch older bars and `mergeBars` them.
 
 **Tested host contexts:**
 - a TypeScript consumer (bundler and node16 resolution);
@@ -145,6 +159,8 @@ The chart draws one price series (as candles, a line or an area) plus volume. Se
 ## Known limitations
 
 - **No trading-session calendar.** A missing interval is any expected bar that is absent. For 24/7 crypto that is exactly what you want. For stocks, nights, weekends and holidays would show as gaps, because the chart does not know exchange hours. A minute with no trades also shows as a gap.
+- **Lost-message memory is a window.** The chart tracks missing sequence numbers within the last 10,000 (a constant of the core). A gap older than that is forgotten without being filled, and a very late trade from it counts as a duplicate. A single absurd sequence number (a corrupt message) is trusted and shows thousands of lost updates until the next history load.
+- **Keyboard users cannot point at a bar.** The keyboard pans and zooms, but the crosshair and the percent anchor need a mouse or touch.
 - **Each chart runs a 1-second timer** to refresh the "No updates" badge. Dozens of charts on one page would each run their own.
 
 - **Browsers with their own dark mode.** Samsung Internet's dark mode repaints page colours on its own, so the page can stay dark while the chart follows the chosen theme. Turn the browser's dark mode off to use the theme switch. Details: [decisions.md](docs/decisions.md), "Demo app notes".

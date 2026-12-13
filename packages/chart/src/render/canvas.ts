@@ -75,6 +75,13 @@ const FONT = '12px system-ui, -apple-system, "Segoe UI", "Noto Sans", "Noto Sans
  */
 export class CanvasRenderer {
   readonly root: HTMLDivElement;
+  /**
+   * Screen readers cannot see the canvas badges. Feed-health changes (stale, lost messages) are
+   * announced here, once per change, not every second. A sibling of the root: the root's
+   * role="img" makes everything inside it presentational.
+   */
+  private readonly live: HTMLDivElement;
+  private liveKey = '';
   private readonly base: HTMLCanvasElement;
   private readonly over: HTMLCanvasElement;
   private readonly bctx: CanvasRenderingContext2D;
@@ -104,9 +111,13 @@ export class CanvasRenderer {
     }
     this.bctx = this.base.getContext('2d')!;
     this.octx = this.over.getContext('2d')!;
+    this.live = doc.createElement('div');
+    this.live.setAttribute('role', 'status');
+    this.live.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap';
     // Options first: an invalid locale or time zone throws before anything joins the page.
     this.setOptions(opts);
     container.appendChild(this.root);
+    container.appendChild(this.live);
   }
 
   setOptions(opts: RenderOptions): void {
@@ -138,7 +149,7 @@ export class CanvasRenderer {
     const sfx = f.percent ? '%' : '';
     let w = 0;
     for (const p of f.priceTicks) w = Math.max(w, this.bctx.measureText(this.num(p.value, f.priceDecimals) + sfx).width);
-    if (f.last) w = Math.max(w, this.bctx.measureText(this.num(f.last.price, f.priceDecimals)).width);
+    if (f.last) w = Math.max(w, this.bctx.measureText(this.num(f.last.price, f.valueDecimals)).width);
     return Math.ceil(w) + 20;
   }
 
@@ -203,6 +214,7 @@ export class CanvasRenderer {
     ctx.clip();
 
     // Gaps (feature A): a hatched band where bars are missing, with a count.
+    let labelEnd = -Infinity;
     for (const g of f.gaps) {
       const x = Math.round(g.x);
       ctx.fillStyle = t.gap;
@@ -218,8 +230,14 @@ export class CanvasRenderer {
       ctx.setLineDash([]);
       ctx.fillStyle = t.gap;
       ctx.textAlign = 'center';
-      // Below the legend row (which may wrap to two lines on narrow screens).
-      ctx.fillText(this.tr(this.opts.labels.gap, g.missing), x, 52);
+      // Below the legend (which may wrap to three lines on narrow screens). Labels of gaps
+      // close together would overlap: the band still marks each gap, the text is skipped.
+      const label = this.tr(this.opts.labels.gap, g.missing);
+      const half = ctx.measureText(label).width / 2;
+      if (x - half > labelEnd + 6) {
+        ctx.fillText(label, x, 66);
+        labelEnd = x + half;
+      }
     }
 
     // Volume.
@@ -392,7 +410,7 @@ export class CanvasRenderer {
 
     // Last price label on the axis.
     if (f.last) {
-      const label = this.num(f.last.price, f.priceDecimals);
+      const label = this.num(f.last.price, f.valueDecimals);
       this.tag(ctx, plot.w, f.last.y, label, stale ? t.stale : f.last.up ? t.up : t.down, '#fff');
     }
 
@@ -401,6 +419,11 @@ export class CanvasRenderer {
     const badges: [string, string][] = [];
     if (stale && f.staleMs !== null) badges.push([this.tr(this.opts.labels.stale, Math.floor(f.staleMs / 1000)), t.stale]);
     if (f.lostUpdates > 0) badges.push([this.tr(this.opts.labels.lost, f.lostUpdates), t.gap]);
+    const key = `${stale ? 1 : 0}|${f.lostUpdates > 0 ? 1 : 0}`;
+    if (key !== this.liveKey) {
+      this.liveKey = key;
+      this.live.textContent = badges.map(([text]) => text).join('. ');
+    }
     let by = f.volumeTop - 14;
     for (const [text, color] of badges) {
       this.badge(ctx, text, color, by, plot.w);
@@ -436,7 +459,8 @@ export class CanvasRenderer {
     const pv = f.percent && f.anchor ? (ch.price / f.anchor.price - 1) * 100 : ch.price;
     this.tag(ctx, plot.w, ch.y, this.num(pv, f.priceDecimals) + (f.percent ? '%' : ''), t.label, t.labelText);
     if (ch.bar) {
-      const text = this.fmtFull.format(ch.bar.t);
+      // Daily bars are UTC days, as on the axis: label them by their UTC date, not local time.
+      const text = (f.interval >= 86_400_000 ? this.fmtDayUtc : this.fmtFull).format(ch.bar.t);
       const w = ctx.measureText(text).width + 12;
       const x = Math.max(0, Math.min(ch.x - w / 2, plot.w - w));
       ctx.fillStyle = t.label;
@@ -460,7 +484,8 @@ export class CanvasRenderer {
     ctx.textAlign = rtl ? 'right' : 'left';
     const x0 = rtl ? f.plot.w - 8 : 8;
     if (!bar) return;
-    const d = f.priceDecimals;
+    // The instrument's precision, not the axis step (a percent axis or a wide range would round it).
+    const d = f.valueDecimals;
     const up = bar.c >= bar.o;
     const chg = bar.o ? ((bar.c - bar.o) / bar.o) * 100 : 0;
     const parts: [string, string][] = [
@@ -574,6 +599,7 @@ export class CanvasRenderer {
 
   destroy(): void {
     this.root.remove();
+    this.live.remove();
     // Release the backing stores right away (iOS keeps canvas memory until GC otherwise).
     for (const c of [this.base, this.over]) {
       c.width = 0;

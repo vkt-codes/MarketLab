@@ -102,23 +102,36 @@ export class FeedClient {
     }
   }
 
-  /** Full reload after a server restart (sequence numbers reset). */
-  private async reload(): Promise<void> {
+  /**
+   * Full reload after a server restart (sequence numbers reset). Retried until it succeeds:
+   * until then every trade of the new server would be dropped as a duplicate.
+   */
+  private async reload(attempt = 0): Promise<void> {
     const gen = this.generation;
     const h = await this.history({ limit: 1500 });
-    if (!h || gen !== this.generation) return;
+    if (gen !== this.generation) return;
+    if (!h) {
+      this.retryTimer = setTimeout(() => void this.reload(attempt + 1), Math.min(15_000, 1000 * 2 ** attempt));
+      return;
+    }
     this.resyncs++;
     this.chart.setHistory(h.bars.map(toBar), { lastSeq: h.lastSeq });
     this.lastTradeT = h.bars.length ? h.bars[h.bars.length - 1].t : 0;
   }
 
   /** Re-fetch recent bars: covers everything lost while disconnected or dropped. */
-  private async backfill(): Promise<void> {
+  private async backfill(attempt = 0): Promise<void> {
     const gen = this.generation;
     const from = Math.max(0, Math.floor(this.lastTradeT / MIN) * MIN - 3 * MIN);
     const h = await this.history({ from, limit: HISTORY_MAX });
-    if (!h || gen !== this.generation) return;
-    if (h.lastSeq < this.chart.stats().confirmedSeq) return void this.reload(); // server restarted
+    if (gen !== this.generation) return;
+    if (!h) {
+      // A failed request must not leave a silent hole: try again a little later.
+      if (attempt < 5) this.gapTimer = setTimeout(() => void this.backfill(attempt + 1), 1000 * 2 ** attempt);
+      return;
+    }
+    // (Server restarts are detected by the boot id on 'subscribed', not by comparing seqs here:
+    // a trade arriving on the socket before this response would look like a restart.)
     // A full page does not reach the present (a tab asleep for more than a day): merging it
     // would leave a hole up to now. Start over from recent history instead.
     if (h.bars.length >= HISTORY_MAX) return void this.reload();

@@ -303,9 +303,10 @@ export class TwelveDataSource implements FeedSource {
       const bars = await this.fetchBars(s, size, undefined, true);
       if (!bars || this.stopped) continue;
       const book = this.books.get(s)!;
-      // The newest official bar may still be forming: do not let it overwrite the live one.
-      const lastLive = book.last();
-      const official = lastLive ? bars.filter((b) => b.t < lastLive.t) : bars;
+      // The current minute's official bar is still forming: do not let it overwrite the live one.
+      // Every closed minute is kept, including those of an outage (the live book has none).
+      const current = Math.floor(this.now() / MINUTE) * MINUTE;
+      const official = bars.filter((b) => b.t < current);
       const changed = book.merge(official);
       if (changed.length) {
         const { bars: dto } = book.slice({ from: changed[0].t, limit: 600 });

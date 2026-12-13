@@ -546,7 +546,8 @@ describe('Review fixes (independent review, 2026-12-13)', () => {
     m.setTimeframe('15m');
     const f = m.frame(T0);
     expect(f.percent).toBe(true);
-    expect(m.anchorTime).toBe(T0 + 30 * MINUTE);
+    expect(m.anchorTime).toBe(T0 + 37 * MINUTE); // the time the user chose is kept
+    expect(m.describe(T0).percentAnchor).toBe(T0 + 30 * MINUTE); // the 15m bar containing it
     expect(m.price.display(f.anchor!.price)).toBeCloseTo(0, 9);
     // An anchor with no bar (inside a gap) is not shown as percent.
     const g = new ChartModel();
@@ -731,9 +732,9 @@ describe('Review round 2, smaller items', () => {
 
   it('corrected 1m bars highlight the 15m bar that contains them, and fade', () => {
     const m = model();
-    m.setHistory(mk(T0, 120), 0, T0);
-    m.setTimeframe('15m');
     const at = T0 + 200 * MINUTE;
+    m.setHistory(mk(T0, 120), 0, at);
+    m.setTimeframe('15m');
     m.mergeBars([{ ...mk(T0 + 17 * MINUTE, 1)[0], c: 90, l: 89 }, { ...mk(T0 + 18 * MINUTE, 1)[0], c: 91, l: 89 }], undefined, at);
     const levels = m.frame(at).candles.map((c) => c.revised);
     expect(levels.filter((l) => l > 0)).toEqual([1]); // one 15m bar (15..29), at full strength
@@ -750,5 +751,107 @@ describe('Review round 2, smaller items', () => {
     for (let i = 0; i < 50; i++) m.frame(T0 + 100);
     const per = (performance.now() - t0) / 50;
     expect(per).toBeLessThan(5); // was corrections x visible bars (3000 x ~300) per frame
+  });
+});
+
+describe('Review round 3 fixes', () => {
+  const mk = (from: number, n: number) => Array.from({ length: n }, (_, i) => ({ t: from + i * MINUTE, o: 100, h: 101, l: 99, c: 100.5, v: 1 }));
+  const model = () => {
+    const m = new ChartModel({ staleAfter: 5000 });
+    m.setLayout({ width: 800, height: 400, axisRight: 60, axisBottom: 28 });
+    return m;
+  };
+
+  it('the model gives null trades and bars a verdict too (pushTrades([null]) never throws)', () => {
+    const m = model();
+    m.setHistory(mk(T0, 5), 0, T0);
+    expect(m.applyTrade(null as unknown as Trade, T0)).toBe('invalid');
+    expect(m.applyBar(null as unknown as Bar, T0)).toBe('invalid');
+  });
+
+  it('a backfill snapshot older than live trades already applied keeps those trades (replayed)', () => {
+    const s = new Series({ interval: MINUTE });
+    const bt = T0 + 5 * MINUTE;
+    s.setHistory(mk(T0, 5), 3);
+    // Live trades 4 and 5 reach the forming bar; the server's snapshot was taken at seq 4.
+    s.applyTrade({ seq: 4, t: bt + 1000, p: 100, q: 4 });
+    s.applyTrade({ seq: 5, t: bt + 2000, p: 105, q: 1 });
+    s.mergeBars([{ t: bt, o: 100, h: 100, l: 100, c: 100, v: 4 }], 4);
+    const b = s.all().at(-1)!;
+    expect(b).toMatchObject({ t: bt, o: 100, h: 105, l: 100, c: 105, v: 5 });
+    // Trade 5 stays a duplicate if it is re-delivered: nothing is counted twice.
+    expect(s.applyTrade({ seq: 5, t: bt + 2000, p: 105, q: 1 })).toBe('duplicate');
+    expect(s.all().at(-1)!.v).toBe(5);
+  });
+
+  it('lastSeq null or NaN (e.g. from JSON) is ignored instead of breaking gap tracking', () => {
+    const s = new Series({ interval: MINUTE });
+    s.setHistory(mk(T0, 5), null as unknown as number);
+    s.applyTrade({ seq: 5000, t: T0 + 4 * MINUTE, p: 100, q: 1 });
+    expect(s.seqGaps()).toEqual([]);
+    const s2 = new Series({ interval: MINUTE });
+    s2.setHistory(mk(T0, 5), Number.NaN);
+    s2.applyTrade({ seq: 10, t: T0 + 4 * MINUTE, p: 100, q: 1 });
+    s2.applyTrade({ seq: 12, t: T0 + 4 * MINUTE, p: 100, q: 1 });
+    expect(s2.seqGaps()).toEqual([{ from: 11, to: 11 }]);
+    expect(Number.isFinite(s2.confirmedSeq)).toBe(true);
+  });
+
+  it('a corrected bar no longer draws the removed prints as its intra-bar path', () => {
+    const s = new Series({ interval: MINUTE });
+    const bt = T0 + 5 * MINUTE;
+    s.setHistory(mk(T0, 5), 0);
+    s.applyTrade({ seq: 1, t: bt + 1000, p: 100, q: 1 });
+    s.applyTrade({ seq: 2, t: bt + 2000, p: 150, q: 1 }); // bad print
+    s.applyTrade({ seq: 3, t: bt + 3000, p: 100.5, q: 1 });
+    s.mergeBars([{ t: bt, o: 100, h: 101, l: 99, c: 100.5, v: 2 }]);
+    expect(s.ticksIn(bt, bt + MINUTE).map((k) => k.p)).toEqual([100, 100.5]);
+  });
+
+  it('1m -> 1h -> 1m returns the percent anchor to the bar the user picked', () => {
+    const m = model();
+    m.setHistory(mk(T0, 180), 0, T0 + 180 * MINUTE);
+    const picked = T0 + 97 * MINUTE;
+    m.setAnchorTime(picked);
+    m.setTimeframe('1h');
+    expect(m.frame(T0).percent).toBe(true);
+    m.setTimeframe('1m');
+    expect(m.anchorTime).toBe(picked);
+    expect(m.describe(T0).percentAnchor).toBe(picked);
+  });
+
+  it('a modifier-click on the price axis does not anchor the last bar', () => {
+    const m = model();
+    m.setHistory(mk(T0, 50), 0, T0);
+    m.anchorAtX(800 - 30); // inside the 60 px axis
+    expect(m.anchorTime).toBeNull();
+  });
+
+  it('history bars from the future are dropped (they would become the newest bar forever)', () => {
+    const m = model();
+    const now = T0 + 10 * MINUTE;
+    expect(m.setHistory([...mk(T0, 5), { t: now + 365 * 24 * 60 * MINUTE, o: 1, h: 1, l: 1, c: 1, v: 1 }], 0, now)).toBe(5);
+    expect(m.mergeBars([{ t: now + 60 * MINUTE, o: 1, h: 1, l: 1, c: 1, v: 1 }], undefined, now)).toBe(0);
+  });
+
+  it('at most MAX_HIGHLIGHTED corrections stay highlighted, so frame cost is bounded', () => {
+    const m = model();
+    const now = T0 + 5000 * MINUTE;
+    m.setHistory(mk(T0, 5000), 0, now);
+    m.mergeBars(mk(T0, 5000).map((b) => ({ ...b, c: 99, l: 98 })), undefined, now);
+    expect(m.stats().revised).toBe(5000);
+    const t0 = performance.now();
+    for (let i = 0; i < 20; i++) m.frame(now + 100);
+    expect((performance.now() - t0) / 20).toBeLessThan(3);
+  });
+
+  it('OHLC and the last price use the instrument precision, not the axis step', () => {
+    const m = model();
+    m.setHistory(mk(T0, 50).map((b, i) => ({ ...b, o: 1.08357, h: 1.08401, l: 1.0831, c: 1.08357 + (i % 3) * 0.00001 })), 0, T0 + 50 * MINUTE);
+    m.setAnchorTime(T0 + 10 * MINUTE);
+    const f = m.frame(T0);
+    expect(f.percent).toBe(true);
+    expect(f.valueDecimals).toBe(5);
+    expect(f.interval).toBe(MINUTE);
   });
 });

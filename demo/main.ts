@@ -182,7 +182,14 @@ async function loadSources(attempt = 0) {
     if (!userPicked && live && live.symbols.length) source = 'live';
     renderSources();
     // First answer: start the feed. A later answer (after retries) switches only if needed.
+    if (source !== before) {
+      hoverT = null; // the last hovered bar belonged to the other source
+      renderPct();
+    }
     if (attempt === 0 || source !== before) await feed.setSymbol(source, symbolSel.value);
+    // Live may come back later (a deploy, a rate limit): look again while it is off.
+    const liveEntry = sources.find((s) => s.id === 'live');
+    if (liveEntry && !liveEntry.available) setTimeout(() => void loadSources(attempt + 1), 60_000);
   } catch {
     if (attempt === 0) {
       // Server not ready or a bad answer: run the simulation meanwhile (the feed retries itself).
@@ -240,8 +247,11 @@ function applyLang() {
 
 function renderStatus() {
   const el = $('status');
+  const text = `${d.status}: ${d[status]}`;
+  // An unchanged write to a live region may be announced again: write only on change.
+  if (el.dataset.state === status && el.textContent === text) return;
   el.dataset.state = status;
-  el.textContent = `${d.status}: ${d[status]}`;
+  el.textContent = text;
 }
 
 // Percent anchor (feature C).

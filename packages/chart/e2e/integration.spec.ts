@@ -20,7 +20,7 @@ const ink = (page: Page, selector: string) =>
 test('plain JavaScript as an ES module, no bundler', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/embed.html');
+  await page.goto('/embed.html?e2e');
   await page.evaluate(() => (window as unknown as { __chart: { destroy(): void } }).__chart.destroy());
   // A <script type="module"> importing the ESM build directly from the server.
   await page.evaluate(() => {
@@ -42,7 +42,7 @@ test('plain JavaScript as an ES module, no bundler', async ({ page }) => {
 });
 
 test('inside an iframe: created from the parent page, follows the iframe size', async ({ page }) => {
-  await page.goto('/embed.html');
+  await page.goto('/embed.html?e2e');
   await page.evaluate(async () => {
     const f = document.createElement('iframe');
     f.id = 'frame';
@@ -73,7 +73,7 @@ test('inside an iframe: created from the parent page, follows the iframe size', 
 });
 
 test('inside a sandboxed cross-origin iframe (like a third-party embed)', async ({ page }) => {
-  await page.goto('/embed.html');
+  await page.goto('/embed.html?e2e');
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.evaluate(() => {
@@ -81,7 +81,7 @@ test('inside a sandboxed cross-origin iframe (like a third-party embed)', async 
     f.id = 'sbx';
     // allow-scripts without allow-same-origin: an opaque origin, no storage, no parent access.
     f.setAttribute('sandbox', 'allow-scripts');
-    f.src = '/embed.html';
+    f.src = '/embed.html?e2e';
     f.style.cssText = 'width:500px;height:300px;border:0';
     document.body.appendChild(f);
   });
@@ -96,7 +96,7 @@ test('a WebView without ResizeObserver still renders, and manual resize() works'
   });
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/embed.html');
+  await page.goto('/embed.html?e2e');
   await expect(page.locator('#c canvas')).toHaveCount(2);
   await expect.poll(() => ink(page, '#c canvas')).toBeGreaterThan(500);
   await page.evaluate(() => (window as unknown as { __chart: { resize(w: number, h: number): void } }).__chart.resize(320, 200));
@@ -108,7 +108,7 @@ test('a WebView without ResizeObserver still renders, and manual resize() works'
 test('destroy() after the host already removed the container (SPA unmount order)', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/embed.html');
+  await page.goto('/embed.html?e2e');
   const r = await page.evaluate(async () => {
     const chart = (window as unknown as { __chart: { destroy(): void } }).__chart;
     document.getElementById('c')!.remove(); // the framework removed the node first

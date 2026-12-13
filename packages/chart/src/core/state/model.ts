@@ -6,10 +6,18 @@ import { Series, type Tick } from '../data/series.ts';
 import { timeTicks, TimeScale, type TimeTick } from '../math/time-scale.ts';
 import { alignTime, TIMEFRAMES, type Bar, type BarUpdate, type Gap, type Timeframe, type Trade, type TradeVerdict } from '../types.ts';
 
+/** Decimal places a price really has (0..8), ignoring float noise. */
+function decimalsOf(x: number): number {
+  for (let d = 0; d < 8; d++) if (Math.abs(Number(x.toFixed(d)) - x) <= Math.abs(x) * 1e-12) return d;
+  return 8;
+}
+
 /** How far ahead of `now` a timestamp may be (clock skew) before it is rejected. */
 export const FUTURE_TOLERANCE = 2 * 60_000;
 /** The largest device-clock error a server time may correct (a day). Beyond it the server time is ignored. */
 export const MAX_CLOCK_SKEW = 24 * 3_600_000;
+/** At most this many corrected bars are highlighted at once (frame cost stays bounded). */
+export const MAX_HIGHLIGHTED = 1000;
 
 export interface ModelOptions {
   /** Base interval of history and live bars (ms). Default 1 minute. */
@@ -35,7 +43,12 @@ export interface Frame {
   /** Missing intervals on screen: x between the two bars around the hole. */
   gaps: { x: number; missing: number; from: number; to: number }[];
   priceTicks: { y: number; value: number }[];
+  /** Decimals of the axis tick step (in percent mode: of the percent ticks). */
   priceDecimals: number;
+  /** Decimals the instrument's prices carry (from recent bars): for OHLC and the last price. */
+  valueDecimals: number;
+  /** Bar duration at the current timeframe (ms). */
+  interval: number;
   timeTicks: { x: number; t: number; day: boolean }[];
   last: { y: number; price: number; up: boolean } | null;
   /** Milliseconds since the last live event, or null if there was none yet. */
@@ -115,7 +128,10 @@ export class ChartModel {
   private lastEventAt: number | null = null;
   /** Server clock minus device clock, learned from heartbeat(serverTime). */
   private clockSkew = 0;
+  /** The bar the percent scale starts from, at the current timeframe. */
   private anchorT: number | null = null;
+  /** The time the user chose. Kept as is, so 1m -> 1h -> 1m returns to the same 1m bar. */
+  private anchorRaw: number | null = null;
   private readonly staleAfter: number;
   private readonly revisedFor: number;
   private lastBarT: number | null = null;
@@ -159,8 +175,9 @@ export class ChartModel {
    * the clock starts at the first live event.
    */
   setHistory(bars: readonly Bar[], lastSeq?: number, now?: number): number {
-    const n = this.series.setHistory(bars, lastSeq);
+    const n = this.series.setHistory(this.notFuture(bars, now), lastSeq);
     this.anchorT = null;
+    this.anchorRaw = null;
     this.revised.clear();
     this.lastEventAt = now ?? null;
     this.time.rightOffset = 3;
@@ -171,14 +188,35 @@ export class ChartModel {
   mergeBars(bars: readonly Bar[], lastSeq: number | undefined, now: number): number {
     // A view showing "all bars fit" keeps showing all of them when older history arrives.
     const wasFitted = this.time.isFitted(this.bars().length - 1);
-    const n = this.series.mergeBars(bars, lastSeq);
+    const n = this.series.mergeBars(this.notFuture(bars, now), lastSeq);
     if (wasFitted && n > 0) this.time.fit(this.bars().length - 1);
-    if (this.revisedFor > 0) for (const t of this.series.lastRevised) this.revised.set(t, now);
+    if (this.revisedFor > 0) {
+      for (const t of this.series.lastRevised) {
+        this.revised.delete(t);
+        this.revised.set(t, now);
+      }
+      // Only the newest corrections are highlighted, so a huge correcting backfill cannot make
+      // every frame walk all of them (they are still counted in stats.revised).
+      for (const t of this.revised.keys()) {
+        if (this.revised.size <= MAX_HIGHLIGHTED) break;
+        this.revised.delete(t);
+      }
+    }
     this.syncAppend();
     return n;
   }
 
+  /** History bars from the future (bad data) would become the newest bar forever: drop them. */
+  private notFuture(bars: readonly Bar[], now: number | undefined): readonly Bar[] {
+    if (now === undefined) return bars;
+    const limit = now + this.clockSkew + FUTURE_TOLERANCE;
+    const future = (b: Bar | null): boolean => typeof b === 'object' && b !== null && b.t > limit;
+    return bars.some(future) ? bars.filter((b) => !future(b)) : bars;
+  }
+
   applyTrade(tr: Trade, now: number): TradeVerdict {
+    // Plain-JS callers may pass null: the series gives the verdict, never a throw.
+    if (typeof tr !== 'object' || tr === null) return this.series.applyTrade(tr);
     // A trade from the future (clock skew, bad data) would become the newest bar forever.
     if (tr.t > now + this.clockSkew + FUTURE_TOLERANCE) {
       this.series.stats.invalid++;
@@ -193,6 +231,7 @@ export class ChartModel {
   }
 
   applyBar(u: BarUpdate, now: number): TradeVerdict {
+    if (typeof u !== 'object' || u === null) return this.series.applyBar(u);
     if (u.t > now + this.clockSkew + FUTURE_TOLERANCE) {
       this.series.stats.invalid++;
       return 'invalid';
@@ -244,7 +283,7 @@ export class ChartModel {
     this.tf = tf;
     this.view = view;
     // Keep the percent anchor on the bar that contains it at the new timeframe.
-    if (this.anchorT !== null) this.anchorT = alignTime(this.anchorT, this.view.interval);
+    if (this.anchorRaw !== null) this.anchorT = alignTime(this.anchorRaw, this.view.interval);
     const after = this.bars();
     if (following || rightT === null) {
       this.time.rightOffset = Math.max(offset, 0);
@@ -291,21 +330,27 @@ export class ChartModel {
   anchorAtX(x: number | null): void {
     if (x === null) {
       this.anchorT = null;
+      this.anchorRaw = null;
       return;
     }
+    // A modifier-click on the price axis or in the empty space right of the last bar is not a bar.
+    if (x < 0 || x > this.time.width) return;
     const bars = this.bars();
     // index(x(i)) === i: bar i covers (i - 0.5, i + 0.5), so plain rounding picks the bar under x.
     const i = Math.round(this.time.index(x, bars.length - 1));
     const b = bars[Math.max(0, Math.min(bars.length - 1, i))];
     this.anchorT = b ? b.t : null;
+    this.anchorRaw = this.anchorT;
   }
 
   setAnchorTime(t: number | null): void {
+    this.anchorRaw = t;
     this.anchorT = t === null ? null : alignTime(t, this.view.interval);
   }
 
+  /** The anchor time as chosen (not re-aligned by timeframe switches), or null. */
   get anchorTime(): number | null {
-    return this.anchorT;
+    return this.anchorRaw;
   }
 
   /** Is the left edge of the data on screen (time to load older history)? */
@@ -325,7 +370,7 @@ export class ChartModel {
     const staleMs = this.lastEventAt === null ? null : Math.max(0, now - this.lastEventAt);
     const base: Frame = {
       width, height, plot, volumeTop: plot.h, spacing: this.time.spacing,
-      candles: [], gaps: [], priceTicks: [], priceDecimals: 2, timeTicks: [], last: null,
+      candles: [], gaps: [], priceTicks: [], priceDecimals: 2, valueDecimals: 2, interval: this.view.interval, timeTicks: [], last: null,
       staleMs, stale: staleMs !== null && staleMs > this.staleAfter,
       lostUpdates: this.series.missingCount,
       percent: false, anchor: null, crosshair: null, empty: !r,
@@ -372,6 +417,13 @@ export class ChartModel {
     base.priceTicks = ticks.map((t) => ({ y: this.price.y(t.price), value: t.value }));
     const step = ticks.length > 1 ? Math.abs(ticks[1].value - ticks[0].value) : niceStep(this.price.max - this.price.min);
     base.priceDecimals = decimalsFor(step);
+    // The instrument's own precision, not the tick step: 1.08357 must not print as 1.1.
+    let vd = 0;
+    for (let i = Math.max(0, last - 49); i <= last; i++) {
+      const b = bars[i];
+      vd = Math.max(vd, decimalsOf(b.o), decimalsOf(b.h), decimalsOf(b.l), decimalsOf(b.c));
+    }
+    base.valueDecimals = vd;
     base.timeTicks = timeTicks((i) => bars[i].t, r.from, r.to, interval, this.time.spacing).map((t: TimeTick) => ({
       x: this.time.x(t.index, last), t: t.t, day: t.day,
     }));

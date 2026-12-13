@@ -12,7 +12,7 @@ async function measure(cdp: CDPSession) {
 }
 
 async function harness(page: Page) {
-  await page.goto('/embed.html');
+  await page.goto('/embed.html?e2e');
   await expect(page.locator('#c canvas')).toHaveCount(2);
   // Remove the page's own chart: start from a clean slate.
   await page.evaluate(() => (window as unknown as { __chart: { destroy(): void } }).__chart.destroy());

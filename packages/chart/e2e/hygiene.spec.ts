@@ -89,12 +89,13 @@ test('no raw series in the DOM: prices live on the canvas only', async ({ page }
     };
   });
   expect(r.prices).toEqual([]);
-  expect(r.chartChildren).toEqual(['DIV', 'CANVAS', 'CANVAS']);
+  // The chart root with its two canvases, and the status region for screen readers.
+  expect(r.chartChildren).toEqual(['DIV', 'CANVAS', 'CANVAS', 'DIV']);
   expect(r.dataAttrs).toEqual([]);
 });
 
 test('the Chart object exposes methods only, no data fields', async ({ page }) => {
-  await page.goto('/embed.html');
+  await page.goto('/embed.html?e2e');
   await expect(page.locator('#c canvas')).toHaveCount(2);
   const r = await page.evaluate(() => {
     const chart = (window as unknown as { __chart: Record<string, unknown> }).__chart;

@@ -8,7 +8,7 @@ The core was written to be translated, not rewritten. This page lists what moves
  app (WebSocket, HTTP)            platform-specific
         |  setHistory / pushTrades / pushBars / mergeBars
         v
- +------------------------- core (no DOM, ~1,370 lines) ---------------------+
+ +------------------------- core (no DOM, ~1,500 lines) ---------------------+
  | types   plain data: Bar, Trade, BarUpdate, Gap, verdicts                  |
  | math    TimeScale, PriceScale, aggregate(), findGaps(), lowerBound()      |
  | data    Series (store + update rules), TimeframeView (derived timeframes) |
@@ -64,9 +64,9 @@ A unit test runs the model in Node, where no DOM exists. It checks that a full f
 
 | Web | Flutter | Size today |
 |---|---|---|
-| `render/canvas.ts`: draws a `Frame` with Canvas 2D | `CustomPainter.paint(canvas, size)` drawing the same `Frame` with `Canvas.drawRect`, `drawLine`, `drawPath`, `TextPainter` | ~570 lines |
+| `render/canvas.ts`: draws a `Frame` with Canvas 2D | `CustomPainter.paint(canvas, size)` drawing the same `Frame` with `Canvas.drawRect`, `drawLine`, `drawPath`, `TextPainter` | ~610 lines |
 | `input/pointer.ts`: pointer, wheel and keyboard events, including long-press pin and pinch | `GestureDetector` (`onScaleUpdate` for pinch and pan, `onLongPressStart`) calling `model.pan()`, `model.zoom()`, `model.setPointer()` | ~220 lines |
-| `index.ts`: `createChart()`, `ResizeObserver`, `requestAnimationFrame`, the stale timer, events, and some policy a port must copy (seq-gap event de-duplication, older-history throttling, axis re-layout) | a `StatefulWidget`: `LayoutBuilder` for size, `Ticker` instead of rAF, `Timer.periodic` for staleness, streams or callbacks for events | ~420 lines |
+| `index.ts`: `createChart()`, `ResizeObserver`, `requestAnimationFrame`, the stale timer, events, and some policy a port must copy (seq-gap event de-duplication, older-history throttling, axis re-layout) | a `StatefulWidget`: `LayoutBuilder` for size, `Ticker` instead of rAF, `Timer.periodic` for staleness, streams or callbacks for events | ~450 lines |
 
 Text formatting uses `Intl` on the web and the `intl` package in Flutter; the labels are already passed in as data.
 

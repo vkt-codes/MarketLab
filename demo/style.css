@@ -1,5 +1,5 @@
 /* Theme: data-theme="light" | "dark" | "auto" (follows the system) on <html>. */
-:root { color-scheme: light; --bg: #f4f5f7; --panel: #fff; --ink: #1d2430; --muted: #5f6878; --line: #e3e6eb; --ctl: #7d869a; --accent: #2f5bff; --on-accent: #fff; --ok: #12a37f; --warn: #8a5500; --bad: #e0433a; }
+:root { color-scheme: light; --bg: #f4f5f7; --panel: #fff; --ink: #1d2430; --muted: #5f6878; --line: #e3e6eb; --ctl: #7d869a; --accent: #2f5bff; --on-accent: #fff; --ok: #0f9474; --warn: #8a5500; --bad: #e0433a; }
 :root[data-theme="dark"] { color-scheme: dark; --bg: #0a0e14; --panel: #0f141c; --ink: #d9dee8; --muted: #8f99ab; --line: #1f2735; --ctl: #5f6b80; --accent: #7c9bff; --on-accent: #0a0e14; --ok: #2bd19f; --warn: #ffb84d; --bad: #ff5d55; }
 @media (prefers-color-scheme: dark) {
   :root[data-theme="auto"] { color-scheme: dark; --bg: #0a0e14; --panel: #0f141c; --ink: #d9dee8; --muted: #8f99ab; --line: #1f2735; --ctl: #5f6b80; --accent: #7c9bff; --on-accent: #0a0e14; --ok: #2bd19f; --warn: #ffb84d; --bad: #ff5d55; }
@@ -16,7 +16,9 @@ h2 { font-size: 16px; margin: 0 0 6px; }
 select, button { font: inherit; font-size: 15px; min-height: 40px; border-radius: 8px; border: 1px solid var(--ctl); background: var(--panel); color: var(--ink); }
 select { padding: 6px 10px; }
 button { min-width: 44px; padding: 6px 12px; cursor: pointer; }
-button:disabled, button[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+/* Still focusable and explained (the % button): dimmed less, so its label stays readable. */
+button[aria-disabled="true"] { opacity: .7; cursor: not-allowed; }
 /* Read by screen readers, not shown. */
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 #pct { font-variant-numeric: tabular-nums; }
@@ -72,7 +74,7 @@ button[aria-pressed="true"] { background: var(--accent); border-color: var(--acc
 button.icon { display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 10px; }
 
 /* Settings dialog. */
-dialog { border: 1px solid var(--line); border-radius: 14px; padding: 0; background: var(--panel); color: var(--ink); width: min(360px, calc(100vw - 32px)); }
+dialog { border: 1px solid var(--ctl); border-radius: 14px; padding: 0; background: var(--panel); color: var(--ink); width: min(360px, calc(100vw - 32px)); }
 dialog::backdrop { background: rgba(0, 0, 0, .45); }
 .dlg { display: grid; gap: 14px; padding: 20px; margin: 0; }
 .dlg label { display: grid; gap: 6px; color: var(--muted); font-size: 14px; }

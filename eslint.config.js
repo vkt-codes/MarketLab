@@ -40,7 +40,7 @@ const noRawReply = {
 };
 
 export default defineConfig(
-  globalIgnores(['**/dist/', 'test-results/', 'playwright-report/', 'Test/', 'tmp/']),
+  globalIgnores(['**/dist/', '**/dist-e2e/', 'test-results/', 'playwright-report/', 'Test/', 'tmp/']),
   js.configs.recommended,
   {
     files: ['**/*.{ts,tsx}'],

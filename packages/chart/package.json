@@ -12,9 +12,6 @@
       "import": "./dist/marketlab-chart.js",
       "default": "./dist/marketlab-chart.js"
     },
-    "./core": {
-      "types": "./dist/types/core/index.d.ts"
-    },
     "./iife": "./dist/marketlab-chart.iife.js"
   },
   "files": [

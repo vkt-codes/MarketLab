@@ -58,7 +58,10 @@ interface Client {
 
 const MAX_BUFFERED = 1024 * 1024;
 const HALT_MS = 2 * 60_000 + 5000;
-const SHARED_COOLDOWN_MS = 5000;
+/** After a halt ends, the symbol cannot be halted again for twice its length: at most a third of the time halted. */
+const HALT_COOLDOWN_MS = 2 * HALT_MS;
+/** A correction rewrites shared history for every viewer: at most one every 30 s. */
+const CORRECTION_COOLDOWN_MS = 30_000;
 
 /** Same host as the page, or listed in ALLOWED_ORIGINS (comma-separated origins). */
 export function allowedOrigin(origin: string, host: string | undefined, allowList: string | undefined): boolean {
@@ -211,11 +214,11 @@ export async function buildStand(opts: StandOptions = {}) {
         break;
       case 'halt': {
         // Sim-only. It stops the symbol this connection watches (the market is shared, so
-        // other viewers of that symbol see the halt too). One halt per symbol at a time:
-        // re-sending cannot keep a symbol halted forever.
+        // other viewers of that symbol see the halt too). After a halt the symbol rests for twice
+        // the halt's length, so cycling symbols cannot keep them halted most of the time.
         if (c.source !== 'sim' || !c.symbol) break;
         const until = haltedUntil.get(c.symbol) ?? 0;
-        if (now() < until + SHARED_COOLDOWN_MS) {
+        if (now() < until + HALT_COOLDOWN_MS) {
           error(c, 'cooldown', 'this symbol was halted recently', null);
           break;
         }
@@ -224,8 +227,8 @@ export async function buildStand(opts: StandOptions = {}) {
         break;
       }
       case 'correction':
-        // Shared market: at most one correction every few seconds for everyone.
-        if (now() - lastCorrectionAt < SHARED_COOLDOWN_MS) {
+        // Shared market: at most one correction every 30 seconds for everyone.
+        if (now() - lastCorrectionAt < CORRECTION_COOLDOWN_MS) {
           error(c, 'cooldown', 'a correction was made recently', null);
           break;
         }
