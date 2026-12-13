@@ -100,14 +100,18 @@ describe('Twelve Data adapter', () => {
       await until(() => got.some((m) => m.type === 'subscribed'));
       return { ws, got };
     }));
-    const ts = Math.floor(Date.now() / 1000);
+    // Like the real feed: the timestamp is the start of the minute.
+    const ts = Math.floor(Date.now() / 60_000) * 60;
+    const before = Date.now();
     fake!.push({ event: 'price', symbol: 'BTC/USD', currency: 'USD', exchange: 'Coinbase', type: 'Digital Currency', timestamp: ts, price: 97123.45 });
     for (const c of clients) await until(() => c.got.some((m) => m.type === 'trade'));
     expect(fake!.upstream.connections).toBe(1);
     expect(fake!.upstream.subscribed).toEqual(['BTC/USD,ETH/USD']);
     const trade = clients[0].got.find((m) => m.type === 'trade')!;
     expect(trade.p).toBe('97123.45');
-    expect(trade.t).toBe(ts * 1000);
+    // Receive time inside the reported minute, not the minute start.
+    expect(trade.t).toBeGreaterThanOrEqual(before);
+    expect(Math.floor(trade.t! / 60_000)).toBe(ts / 60);
     for (const c of clients) c.ws.close();
   });
 

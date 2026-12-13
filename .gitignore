@@ -6,3 +6,4 @@ playwright-report/
 .env.*
 /tmp/
 /Test/
+Task

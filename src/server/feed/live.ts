@@ -219,7 +219,12 @@ export class TwelveDataSource implements FeedSource {
       return;
     }
     // The docs give a UNIX timestamp without the unit; the examples are in seconds.
-    const t = m.timestamp < 1e12 ? Math.round(m.timestamp * 1000) : Math.round(m.timestamp);
+    const ts = m.timestamp < 1e12 ? Math.round(m.timestamp * 1000) : Math.round(m.timestamp);
+    // Observed on the real feed (2026-12-13): timestamps are aligned to the minute, so every
+    // price in a minute has the same time. Inside that minute we use our receive time, which
+    // keeps intra-bar order; if we received it outside that minute (delay), we keep theirs.
+    const recv = this.now();
+    const t = recv >= ts && recv < ts + MINUTE ? recv : ts;
     book.apply(t, m.price, 0);
     const seq = this.seq(m.symbol) + 1;
     this.seqs.set(m.symbol, seq);
