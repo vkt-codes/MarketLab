@@ -94,6 +94,23 @@ describe('demo stand', () => {
     expect(boots[0]).not.toBe(boots[1]);
   });
 
+  it('a malformed upgrade request target drops that socket and does not crash the stand', async () => {
+    const { http } = await start();
+    const { connect: tcp } = await import('node:net');
+    const u = new URL(http);
+    for (const target of ['//a:b/../ws', '//', '/ws/../x', '/%zz']) {
+      await new Promise<void>((resolve) => {
+        const s = tcp(Number(u.port), u.hostname, () => {
+          s.write(`GET ${target} HTTP/1.1\r\nHost: ${u.host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`);
+        });
+        s.on('close', () => resolve());
+        s.on('error', () => resolve());
+      });
+    }
+    // Still serving.
+    expect((await fetch(`${http}/api/sources`)).status).toBe(200);
+  });
+
   it('rejects bad queries with 400 instead of guessing', async () => {
     const { http } = await start();
     expect((await fetch(`${http}/api/history?source=sim&symbol=XXX`)).status).toBe(404);

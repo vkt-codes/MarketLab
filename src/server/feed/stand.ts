@@ -2,6 +2,8 @@
 // contract. History over HTTP, trades over WebSocket, and a fault panel that sits
 // between the stand and the browser, so faults work on both sources.
 import { randomUUID } from 'node:crypto';
+import type { IncomingMessage } from 'node:http';
+import type { Duplex } from 'node:stream';
 import swagger from '@fastify/swagger';
 import { Value } from 'typebox/value';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
@@ -127,7 +129,17 @@ export async function buildStand(opts: StandOptions = {}) {
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: WS_LIMITS.maxMessageBytes });
   app.server.on('upgrade', (req, socket, head) => {
-    if (new URL(req.url ?? '/', 'http://x').pathname !== '/ws') {
+    // This raw listener runs outside Fastify's error handling: anything thrown here would crash
+    // the process. So no URL parsing (a request target such as `//a:b/../ws` makes `new URL`
+    // throw), a plain path comparison, and a catch-all that only drops this one socket.
+    try {
+      onUpgrade(req, socket, head);
+    } catch {
+      socket.destroy();
+    }
+  });
+  const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    if ((req.url ?? '').split('?')[0] !== '/ws') {
       socket.destroy();
       return;
     }
@@ -147,7 +159,7 @@ export async function buildStand(opts: StandOptions = {}) {
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws));
-  });
+  };
 
   const raw = (c: Client, m: ServerMsg) => {
     if (c.socket.readyState !== c.socket.OPEN) return;
