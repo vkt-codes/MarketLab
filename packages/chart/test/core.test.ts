@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aggregate, ChartModel, findGaps, MINUTE, niceStep, PriceScale, Series, TimeframeView, TimeScale, type Bar, type Trade } from '../src/core/index.ts';
+import { aggregate, ChartModel, findGaps, MINUTE, TIMEFRAMES, niceStep, PriceScale, Series, TimeframeView, TimeScale, type Bar, type Trade } from '../src/core/index.ts';
 
 const T0 = Date.UTC(2026, 11, 13, 12, 0);
 const bar = (i: number, c = 100 + i): Bar => ({ t: T0 + i * MINUTE, o: c, h: c + 1, l: c - 1, c, v: 10 });
@@ -153,7 +153,18 @@ describe('Timeframe aggregation', () => {
     expect(view.get()).toEqual(aggregate(s.all(), 15 * MINUTE));
   });
 
-  it('finds missing intervals', () => {
+  it('4h and 1d buckets are aligned to UTC', () => {
+    const day = Date.UTC(2026, 11, 13);
+    const base = Array.from({ length: 2 * 1440 }, (_, i) => ({ t: day - 1440 * MINUTE + i * MINUTE, o: 1, h: 2, l: 0.5, c: 1.5, v: 1 }));
+    const d1 = aggregate(base, TIMEFRAMES['1d']);
+    expect(d1.map((b) => b.t)).toEqual([day - 86_400_000, day]);
+    expect(d1[0].v).toBe(1440);
+    const h4 = aggregate(base, TIMEFRAMES['4h']);
+    expect(h4).toHaveLength(12);
+    expect(new Date(h4[1].t).getUTCHours()).toBe(4);
+  });
+
+    it('finds missing intervals', () => {
     const g = findGaps([bar(0), bar(1), bar(4)], MINUTE);
     expect(g).toEqual([{ from: T0 + 2 * MINUTE, to: T0 + 4 * MINUTE, missing: 2 }]);
   });

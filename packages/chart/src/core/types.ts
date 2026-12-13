@@ -62,13 +62,16 @@ export interface FeedStats {
 export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
 
-export type Timeframe = '1m' | '5m' | '15m' | '1h';
+export type Timeframe = '1m' | '5m' | '15m' | '1h' | '4h' | '1d';
 
 export const TIMEFRAMES: Record<Timeframe, number> = {
   '1m': MINUTE,
   '5m': 5 * MINUTE,
   '15m': 15 * MINUTE,
   '1h': HOUR,
+  // 4h and 1d buckets are aligned to UTC (00:00, 04:00, ...), as crypto venues do.
+  '4h': 4 * HOUR,
+  '1d': 24 * HOUR,
 };
 
 /** Bar open time for a timestamp: floor to the interval (UTC). */

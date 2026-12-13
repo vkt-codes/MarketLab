@@ -130,7 +130,7 @@ async function loadSources() {
   }
 }
 
-const tfs: Timeframe[] = ['1m', '5m', '15m', '1h'];
+const tfs: Timeframe[] = ['1m', '5m', '15m', '1h', '4h', '1d'];
 const tfBox = $('tfs');
 tfBox.innerHTML = tfs.map((t) => `<button type="button" data-tf="${t}" aria-pressed="${t === '1m'}">${t}</button>`).join('');
 tfBox.addEventListener('click', (e) => {
