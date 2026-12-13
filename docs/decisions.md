@@ -34,6 +34,7 @@ Research behind the feature choices: [research.md](research.md).
   - While the user looks at the past, new live bars do not scroll the view (the offset compensates). Lightweight Charts needed a fix for time-scale jumps during a drag (5.3.0 release notes).
   - Zoom keeps the bar under the cursor fixed (tested).
 - **Trade-off.** Gaps do not stretch the axis. We make them visible instead (D8).
+- **Zoom-out floor.** You can zoom out until all loaded bars fill the width, and no further; beyond that the data only squeezes into a corner. Loading older history lowers the floor by itself. If the view is already past the floor (fewer bars after a switch), zooming out leaves it as it is rather than jumping. Found on 1d with 8 bars.
 
 ### D4. Timeframes are aggregated in the core from 1-minute bars
 

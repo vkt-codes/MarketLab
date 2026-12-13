@@ -18,7 +18,14 @@ button { min-width: 44px; padding: 6px 12px; cursor: pointer; }
 button:disabled { opacity: .45; cursor: not-allowed; }
 button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-.tfs { display: flex; gap: 4px; }
+.tfs { display: flex; gap: 4px; margin-bottom: 8px; }
+.tfs button { min-width: 52px; }
+/* Phones: one row of equal columns across the chart width, so the buttons can never wrap
+   or overflow (6 x 41 px even on a 280 px folded screen). */
+@media (max-width: 600px) {
+  .tfs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .tfs button { min-width: 0; padding: 6px 0; }
+}
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; padding: 0 16px 16px; max-width: 1400px; margin: 0 auto; }
 @media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } }
 .chart { height: min(68vh, 620px); min-height: 320px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--panel); }
@@ -43,6 +50,14 @@ button[aria-pressed="true"] { background: var(--accent); border-color: var(--acc
 .titlebar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .top { align-items: center; }
 @media (max-width: 700px) { .titlebar { width: 100%; } }
+/* Selects never push their label out: the select shrinks to the space left. */
+.controls label { min-width: 0; }
+.controls select { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
+@media (max-width: 600px) {
+  .controls { width: 100%; display: grid; gap: 8px; }
+  .controls label { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); align-items: center; }
+  .controls select { width: 100%; }
+}
 button.icon { display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 10px; }
 
 /* Settings dialog. */

@@ -190,7 +190,31 @@ describe('Time scale', () => {
     expect(s.spacing).toBe(64);
   });
 
-  it('appending while looking at the past does not move the view', () => {
+  it('zoom out stops where all data fits the width', () => {
+    const s = ts();
+    s.spacing = 60;
+    for (let i = 0; i < 50; i++) s.zoom(0.5, 400, 19); // 20 bars only
+    expect(s.spacing).toBeCloseTo(800 / (20 + 3), 6);
+    expect(s.visible(19)).toEqual({ from: 0, to: 19 });
+    // Already below the floor (e.g. fewer bars after a switch): zoom out does not jump.
+    s.spacing = 10;
+    s.zoom(0.5, 400, 19);
+    expect(s.spacing).toBe(10);
+    // With lots of data the floor is the global minimum.
+    for (let i = 0; i < 50; i++) s.zoom(0.5, 400, 9999);
+    expect(s.spacing).toBe(2);
+  });
+
+  it('zooming in still works after hitting the floor', () => {
+    const s = ts();
+    s.spacing = 60;
+    for (let i = 0; i < 20; i++) s.zoom(0.5, 400, 19);
+    const floor = s.spacing;
+    s.zoom(1.5, 400, 19);
+    expect(s.spacing).toBeCloseTo(floor * 1.5, 6);
+  });
+
+    it('appending while looking at the past does not move the view', () => {
     const s = ts();
     s.pan(500, 999);
     const x = s.x(900, 999);

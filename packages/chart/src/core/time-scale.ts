@@ -16,6 +16,8 @@ export interface TimeScaleState {
 
 export const MIN_SPACING = 2;
 export const MAX_SPACING = 64;
+/** Empty bars kept to the right of the last bar by default. */
+export const RIGHT_PAD = 3;
 
 export class TimeScale {
   width = 0;
@@ -49,10 +51,26 @@ export class TimeScale {
   }
 
   /** Zoom by `factor` (> 1 = in) keeping the bar under `anchorX` in place. */
+  /**
+   * Smallest useful spacing: all bars (plus the empty bars on the right) fill the width.
+   * Zooming out further only squeezes the data into a corner.
+   */
+  fitSpacing(last: number): number {
+    const n = Math.max(1, last + 1) + RIGHT_PAD;
+    return clamp(this.width / n, this.minSpacing, this.maxSpacing);
+  }
+
   zoom(factor: number, anchorX: number, last: number): void {
     if (!(factor > 0) || !Number.isFinite(factor)) return;
     const idx = this.index(anchorX, last);
-    this.spacing = clamp(this.spacing * factor, this.minSpacing, this.maxSpacing);
+    if (factor < 1) {
+      // Zoom out stops where everything fits. If we are already below that (the data
+      // just grew smaller), stay put instead of jumping.
+      const floor = Math.min(this.width > 0 ? this.fitSpacing(last) : this.minSpacing, this.spacing);
+      this.spacing = Math.max(this.spacing * factor, floor);
+    } else {
+      this.spacing = Math.min(this.spacing * factor, this.maxSpacing);
+    }
     this.rightOffset = (this.width - anchorX) / this.spacing - 0.5 - last + idx;
     this.clamp(last);
   }
