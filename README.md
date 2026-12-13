@@ -1,8 +1,6 @@
 # MarketLab Chart
 
-A lean real-time financial chart library written from scratch: a framework-free TypeScript core, a Canvas 2D renderer and zero runtime dependencies (about 12 kB gzip). A demo stand feeds it real market data from Twelve Data, or a simulation that breaks the stream on purpose.
-
-> Work in progress during the hackathon (2026-12-13). This README will be expanded.
+A lean real-time financial chart library written from scratch: a framework-free TypeScript core, a Canvas 2D renderer and zero runtime dependencies (13.6 kB gzip as ESM, 12.2 kB as a plain script; measured from the build). A demo stand feeds it real market data from Twelve Data, or a simulation that breaks the stream on purpose.
 
 ## Run it
 
@@ -132,7 +130,23 @@ The chart draws one price series (as candles, a line or an area) plus volume. Se
 - **What our hygiene does protect against** is accidental exposure: other scripts on the same page (widgets, analytics, ads) enumerating globals or scraping the DOM, and data lingering after the chart is gone. It is not protection from the user.
 - **Protecting data that must stay protected** (licensed or paid feeds) is the server's job: authentication, per-user entitlements, rate limits, delayed or aggregated data, watermarking. The demo stand has no user accounts. It is a public demo, and whether licensed data may be shown publicly is governed by the provider's terms.
 
+## What is new compared to TradingView, honestly
+
+- **A. Data trust.** TradingView's legend shows data-status notices (delayed or end-of-day data, market closed). Our chart measures the feed itself, live:
+  - how long since the last update ("No updates for 12s");
+  - how many messages were lost and are being refilled;
+  - where bars are missing;
+  - which bars were corrected.
+
+  None of this needs app code.
+- **B. The price path inside a candle,** without switching timeframe. We found no built-in equivalent.
+- **C. Percent from any bar.** TradingView's Price Range and Date-and-Price-Range tools measure change between two points you drag. Ours rescales the whole axis to percent from one chosen bar, so every price on screen reads as a change from it. The two overlap; the difference is whole-axis versus point-to-point.
+
 ## Known limitations
+
+- **No trading-session calendar.** A missing interval is any expected bar that is absent. For 24/7 crypto that is exactly what you want. For stocks, nights, weekends and holidays would show as gaps, because the chart does not know exchange hours. A minute with no trades also shows as a gap.
+- **The wheel zooms the chart** while the pointer is over it, until a zoom limit, where the page scrolls again. Shift+click works like Alt+click (percent anchor).
+- **Each chart runs a 1-second timer** to refresh the "No updates" badge. Dozens of charts on one page would each run their own.
 
 - **Browsers with their own dark mode.** Samsung Internet's dark mode repaints page colours on its own, so the page can stay dark while the chart follows the chosen theme. Turn the browser's dark mode off to use the theme switch. Details: [decisions.md](docs/decisions.md), D17.
 
@@ -142,4 +156,5 @@ The chart draws one price series (as candles, a line or an area) plus volume. Se
 
 - [docs/decisions.md](docs/decisions.md): the reasoning. A short version, every feature with the pain it solves and its proof, each decision with the alternatives considered, the decisions we reversed, and what did not work the first time.
 - [docs/porting-flutter.md](docs/porting-flutter.md): the layer map, the `Frame` contract, and what moves to Dart unchanged versus what is rewritten.
+- [docs/architecture.md](docs/architecture.md), [docs/environment.md](docs/environment.md): the stand server's input-validation rules and the environment, written in Russian for the server foundation.
 - [docs/research.md](docs/research.md): where existing charting tools create friction, and how that shaped the features.

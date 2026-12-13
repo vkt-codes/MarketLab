@@ -79,7 +79,7 @@ IDs follow the order in which decisions were made; sections group them by topic.
 
 ### D2. Zero runtime dependencies, no framework
 
-- **Choice.** The library is plain TypeScript. It builds to ESM (for bundlers) and IIFE (for a plain `<script>`, a WebView or a CMS page), about 12 kB gzip, with TypeScript declarations. Every build installs the package into a throwaway project and type-checks a consumer with two module resolutions.
+- **Choice.** The library is plain TypeScript. It builds to ESM (for bundlers) and IIFE (for a plain `<script>`, a WebView or a CMS page), 13.6 kB and 12.2 kB gzip (measured), with TypeScript declarations. Every build installs the package into a throwaway project and type-checks a consumer with two module resolutions.
 - **Why.** The brief requires it and forbids React, Vue and Angular. For scale: Lightweight Charts is about 60 kB gzip and uPlot about 22 kB (third-party figures, research.md).
 - **Rejected.**
   - React for the demo. Removed from the stack; the demo is plain TS + CSS.
@@ -332,6 +332,37 @@ Choices we made, used, and then changed, with the reason.
 - **Unit property tests** (shuffled trades, shared timestamps, merges) are where the update rules are proven. Planted bugs in the open/high/close rules for late trades were caught there (2 failing tests each).
 - **The end-to-end checklist** proves the whole chain: stand, socket, client and chart, compared with the server range by range and bar by bar. It caught a planted "duplicates counted but applied" bug. It did not catch planted bugs in the late-trade open and high rules. At one trade per second with reordering in batches of 3, a late trade rarely sets a bar's open or high in a 15-second run. So we do not claim the e2e run catches every possible bar corruption; the property tests cover that.
 
+## Independent review (five reviewers with no context)
+
+Late in the day we ran five independent reviews with no context: core, rendering/input/API, the stand's security, the demo's UX and accessibility, and a judge reading the brief. Most findings were real, and all were fixed with tests, except where noted.
+
+- **Correctness.**
+  - A float-noise price range could hang the frame in the tick loop.
+  - Every live update fully re-aggregated higher timeframes when history did not start on a bucket boundary.
+  - The percent anchor showed "%" on plain prices after a timeframe switch.
+  - Equal timestamps made open/close order-dependent (item 20).
+  - The visible range included an off-screen bar on each side.
+- **Feed health.**
+  - Duplicates counted as "the feed is alive". After a server restart (sequence numbers reset) the chart froze with no stale badge. Now only new data counts, and the client reloads history when the server's sequence goes backwards.
+  - Trades from the future are rejected.
+- **Deployment.**
+  - A crashed stand exited with code 0, so Railway would not restart it; verified fixed by killing the stand in the container.
+  - Live data stayed off after one 429 until a restart.
+  - An upstream that accepts and drops would have been reconnected every second.
+- **Public-demo abuse.** Per-IP socket limits in Nginx; an Origin check; slow-client and flood guards; cooldowns on shared simulation actions. Trade-off: Nginx trusts `X-Forwarded-For` from any source, because Railway's proxy addresses are not documented. Otherwise all viewers could look like one address and hit the per-IP limit together. A spoofer can dodge the limit, but real viewers are never blocked.
+- **API honesty.**
+  - The crosshair event handed out the internal bar; now a copy.
+  - Some methods did not throw after `destroy()`; now all do.
+  - Line and area modes drew across gaps.
+  - The stale grey hit the last visible bar instead of the newest one.
+  - Date labels used UTC midnight instead of the display time zone.
+- **Demo.**
+  - It could stay on "Connecting" forever if the first request failed.
+  - Accessibility: the status was not a live region; contrast was too low in two places; the counters were rebuilt every 500 ms.
+- **Not fully proven.**
+  - The fix for a one-frame blank canvas on resize: canvas resize now draws immediately, but the test can only show that no blank canvas remains, not that one frame never flashed.
+  - In one run of three e2e files in parallel, the duplicate-count test saw 1 duplicate where it expected 2 or more. It passed alone and in two full checks afterwards; we note it as possibly load-sensitive.
+
 ## What did not work the first time
 
 1. **The order-independence test failed.** Without history, a late trade for an earlier minute was marked `stale`. A trade is now stale only before the history start or before bars dropped by the memory limit.
@@ -348,7 +379,7 @@ Choices we made, used, and then changed, with the reason.
 12. **A false "bar corrected" on the public deployment.** After a reconnect, the backfill can carry the still-forming bar slightly ahead of the client, because a trade is still in flight. The core counted that catch-up as a price correction. Now, in a backfill, only closed bars can be corrections. Found by driving the deployed demo and reading its counters.
 13. **Our first leak mutation was not a leak.** We removed the listener cleanup from `destroy()` and expected the leak test to fail; it passed. The listeners hang on the chart's root element, and `destroy()` detaches it, so the garbage collector frees both. What really keeps a destroyed chart alive is anything reachable from the window: timers, animation frames, observers. Mutating the interval proved the test catches that.
 14. **A rare gap in the simulation.** If the stand starts in the last milliseconds of a minute, the first live trade lands in the next minute, and the current minute had no bar. A test caught it by chance. History now includes the current minute, and a test pins the race.
-15. **Known issue: Vitest sometimes fails to load all test files on the first run after edits** ("failed to find the runner"); the immediate rerun passes. We moved one cache that made it frequent (item 6), but the rest is not explained yet. Every commit is gated on a full passing run.
+15. **Vitest intermittently failed to load every test file** ("failed to find the runner"). Root cause, found late in the day: Vite's dependency cache held a pre-bundled copy of `vitest` itself, so test files imported a second instance. Clearing the cache fixed it every time. `npm test` now starts from a clean Vitest cache, and full checks passed first time from then on. Before that, every commit was gated on a full passing run anyway.
 16. **Zoom on 1d was stuck after zooming in** (found on a real device). Two causes: the bar-width ceiling equalled the zoom-out floor, and the fitted view did not survive older history arriving (see D3).
 17. **TypeScript consumers could not see the types.** `package.json` pointed `types` at the `.ts` sources, and the `exports` map hid them. A throwaway consumer project got `Could not find a declaration file`. We now emit `.d.ts` files and map them in `exports`. Every build type-checks a consumer with both `bundler` and `node16` resolution. A deliberate wrong call marked `@ts-expect-error` proves the types are real, not `any`.
 18. **Our first end-to-end correctness check was blind to deduplication bugs.** It ran duplicates, reordering, drops and a reconnect together, then compared the chart with the server. A planted bug (duplicates counted but still applied) passed: the reconnect backfill overwrote the corrupted bars with the server's truth. The check now has two stages. Drops and a reconnect are tested for recovery. Duplicates and reordering run in a stretch with no backfill at all (asserted), so the chart alone must get the bars right. The same planted bug now fails the comparison (volume 12,436.94 vs the server's 12,430.11) and three unit tests.

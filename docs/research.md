@@ -52,6 +52,6 @@ Compiled on 2026-12-13 from official docs, release notes and GitHub issues of Tr
 | Highcharts | ~100 kB |
 | D3 | ~90 kB |
 | ECharts | ~157–177 kB |
-| **MarketLab Chart** | **~12 kB** (ESM and IIFE builds) |
+| **MarketLab Chart** | **13.6 kB** ESM, **12.2 kB** IIFE (measured) |
 
 The sizes of other libraries are third-party measurements (Bundlephobia, TanStack comparison) and depend on version and imports.
